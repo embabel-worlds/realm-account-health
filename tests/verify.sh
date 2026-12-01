@@ -226,6 +226,26 @@ if both:
     name = cases[top]["account"]
     found = view("HealthFindAccount", {"name": name})
     check("  HealthFindAccount('%s') is exact" % name, True, top in [r["accountKey"] for r in found] and all(r["account"] == name for r in found))
+    # The lookup an agent makes before asking an at-risk account for its assessment: exact name or
+    # domain, never a substring. A near name (the name without its last word, where no account has
+    # it exactly) finds no account, and appears among HealthFindAccount's partial candidates only
+    # beside the account it came from, never as it.
+    # The admin query endpoint takes no parameters, so the name is spliced as a quoted literal.
+    def exact(n):
+        lit = "'" + n.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        out = post("/api/v1/admin/kg/execute", {"cypher": "MATCH (a:AtRiskAccount) WHERE a.name = %s OR a.accountKey = %s "
+                                                          "RETURN a.accountKey AS accountKey" % (lit, lit)})
+        if out.get("error") or not isinstance(out.get("rows"), list): raise SystemExit("kg: %s" % (out.get("error") or out))
+        return sorted(x["accountKey"] for x in out["rows"])
+    for r in V["HealthAtRiskAccounts"][:1]:
+        check("  an at-risk account, found by its exact name", [r["accountKey"]], exact(r["account"]))
+        check("  an at-risk account, found by its domain", [r["accountKey"]], exact(r["accountKey"]))
+        near = r["account"].rsplit(" ", 1)[0] if " " in r["account"] else r["account"][:-2]
+        if not view("HealthFindAccount", {"name": near}):
+            check("  a near name ('%s') finds no at-risk account" % near, [], exact(near))
+            cands = view("HealthFindAccount", {"name": near, "partial": True})
+            check("  ...and HealthFindAccount lists the account it came from as a candidate, not an exact match", True,
+                  r["accountKey"] in [c["accountKey"] for c in cands] and all(c["account"] != near for c in cands))
 
 print("== L2c: the JUDGEMENTS are stable, and legal ==")
 # A materialised judgement must be the SAME judgement on the next read — that is what it is

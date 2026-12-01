@@ -480,11 +480,11 @@
     name:
       type: string
       required: true
-      description: "The company's name, exactly as the account holds it ('Acme AB'). Not a domain."
+      description: "The company's name, exactly as the account holds it ('Acme AB'). Not a domain. A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's. No account with the exact name is the answer."
     partial:
       type: boolean
       default: false
-      description: "false (the default): exact name only. true: every account whose name contains it, ignoring case."
+      description: "false (the default): exact name only. true: every account whose name contains it, ignoring case: candidates, each a DIFFERENT company unless its name is exactly the one asked about."
   outputLabel: FoundAccountRow
   cypher: |
     MATCH (a:CustomerAccount)
