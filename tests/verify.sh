@@ -226,6 +226,11 @@ if both:
     name = cases[top]["account"]
     found = view("HealthFindAccount", {"name": name})
     check("  HealthFindAccount('%s') is exact" % name, True, top in [r["accountKey"] for r in found] and all(r["account"] == name for r in found))
+    def ranked(want, rows):
+        # Exact first, then names containing the term, then by characters added: never the alphabet.
+        w = want.lower()
+        keys = [(not c["exactName"], w not in (c["account"] or "").lower(), abs(len(c["account"] or "") - len(want))) for c in rows]
+        return keys == sorted(keys)
     # The lookup an agent makes before asking an at-risk account for its assessment: exact name or
     # domain, never a substring. A near name (the name without its last word, where no account has
     # it exactly) finds no account, and appears among HealthFindAccount's partial candidates only
@@ -246,6 +251,13 @@ if both:
             cands = view("HealthFindAccount", {"name": near, "partial": True})
             check("  ...and HealthFindAccount lists the account it came from as a candidate, not an exact match", True,
                   r["accountKey"] in [c["accountKey"] for c in cands] and all(c["account"] != near for c in cands))
+            check("  ...and lists them nearest first: names holding the fragment, fewest characters added", True,
+                  ranked(near, cands))
+    # The exact account is the FIRST candidate when a partial search is asked by its whole name.
+    first = view("HealthFindAccount", {"name": name, "partial": True})
+    check("  HealthFindAccount('%s', partial) puts an exact account first, flagged" % name, True,
+          bool(first) and first[0]["exactName"] is True and first[0]["accountKey"] in [r["accountKey"] for r in found])
+    check("  ...then the rest nearest first", True, ranked(name, first))
 
 print("== L2c: the JUDGEMENTS are stable, and legal ==")
 # A materialised judgement must be the SAME judgement on the next read — that is what it is

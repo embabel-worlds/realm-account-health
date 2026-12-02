@@ -18,6 +18,7 @@
     nothing a row with owed 0). Nothing is stored — the email is read when asked. An account column
     that is empty means the sender's company could not be matched to a customer (a personal address
     such as gmail is declined on purpose), not that they owe nothing.
+  synonyms: [client, ticket]
   params:
     email:
       type: string
@@ -49,6 +50,7 @@
     places it after a step that projects them (HealthWhatThisEmailRaises).
   # `relevant` is the judgement, not a substring match: "invoice export failing" and "Nightly
   # export failing - we cannot close the month" share no phrase worth matching on.
+  synonyms: [client, ticket]
   cypher: |
     MATCH (li:CustomerIssue)<-[:RAISED]-(:Attendee)-[:WORKS_FOR]->(:CustomerAccount)-[:HAS_CASE]->(lc:SupportCase)
     WHERE lc.status = 'open'
