@@ -245,11 +245,16 @@
            sum(CASE WHEN i.paymentStatus = 'succeeded' THEN 1 ELSE 0 END) AS paidInvoices
     ORDER BY invoices DESC
 
+# A RENEWAL IS THE NEXT PERIOD'S START. The vocabulary's periodEndsOn is the last day of the paid
+# period the billing system is in now, computed by it on the subscription's anchor (its start day
+# each interval, a day a short month lacks being that month's last); the subscription renews the
+# day after, when the next period starts. Every renewal here is that day, never periodEndsOn itself.
 - name: HealthRecurringByAccount
   description: >-
     What each account pays per billing period, per currency. Per account and currency: what they pay
     on a schedule — activeSubscriptions, perPeriod (the sum of their per-period prices, in major
-    units of `currency`), the products, and nextRenewal (the earliest periodEndsOn). THE answer for
+    units of `currency`), the products, and nextRenewal (the earliest day one of them starts its next
+    paid period: the day after its periodEndsOn, the renewal). THE answer for
     "how much is <customer> worth to us", "who are our biggest customers" and "who renews soon".
     perPeriod is per billing period as each plan defines it: do not annualize it, and where one
     account's plans bill on different intervals it is not one period's revenue.
@@ -262,7 +267,7 @@
     MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_SUBSCRIPTION]->(s)
     RETURN a.accountKey AS accountKey, a.name AS account, s.currency AS currency,
            count(s) AS activeSubscriptions, sum(s.amount) AS perPeriod,
-           min(s.periodEndsOn) AS nextRenewal, collect(s.product) AS products
+           min(toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}))) AS nextRenewal, collect(s.product) AS products
     ORDER BY perPeriod DESC
 
 # CRM records carry no accountKey either; TRACKED_AS is the join. The CrmAccount sweep is every
@@ -429,7 +434,7 @@
     Recurring revenue from accounts with an open support case. Recurring revenue sitting behind open
     support cases: every account with an active subscription and an open case, perPeriod (what it
     pays per billing period, in major units of `currency`; one row per account and currency) and
-    nextRenewal. THE answer for "how much recurring revenue is at risk from open support cases" and
+    nextRenewal, the earliest day one of its subscriptions starts its next paid period. THE answer for "how much recurring revenue is at risk from open support cases" and
     "which unhappy customers renew soonest". Total it per currency, never across.
   synonyms: [client, ticket, churn]
   outputLabel: RevenueBehindCasesRow
@@ -446,7 +451,7 @@
     MATCH (bc:BillingCustomer)
     MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_SUBSCRIPTION]->(s)
     WITH a, openCases, highPriority, longestThread, s.currency AS currency, sum(s.amount) AS perPeriod,
-         min(s.periodEndsOn) AS nextRenewal
+         min(toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}))) AS nextRenewal
     RETURN a.accountKey AS accountKey, a.name AS account, openCases, highPriority, longestThread,
            perPeriod, currency, nextRenewal
     ORDER BY perPeriod DESC
@@ -570,8 +575,9 @@
 - name: HealthRecurringForAccount
   description: >-
     One account's active subscriptions, asked of billing for it alone. ONE account's active
-    subscriptions: product, amount per interval (in major units of `currency`), interval, startedOn
-    and periodEndsOn (the next renewal). Sum per currency and interval, never across. Asks billing
+    subscriptions: product, amount per interval (in major units of `currency`), interval, startedOn,
+    periodEndsOn (the last day of the current paid period) and renewsOn (the day the next one starts:
+    the renewal). Sum per currency and interval, never across. Asks billing
     about this domain alone. `accountKey` is the domain, exactly ('acme.com').
   synonyms: [client, customer]
   params:
@@ -585,5 +591,5 @@
     WHERE s.status = 'active'
     RETURN a.accountKey AS accountKey, a.name AS account, s.product AS product, s.amount AS amount,
            s.currency AS currency, s.interval AS interval, s.startedOn AS startedOn,
-           s.periodEndsOn AS periodEndsOn
-    ORDER BY periodEndsOn
+           s.periodEndsOn AS periodEndsOn, toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1})) AS renewsOn
+    ORDER BY renewsOn
