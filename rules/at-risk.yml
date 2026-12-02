@@ -45,7 +45,7 @@ properties:
   riskUnpaidWhileWaiting: { type: int,  description: "Unpaid invoices (payment not succeeded) while a support case is open — possibly one conversation. A count; the amount owed, per currency, is HealthReceivablesByAccount's." }
   riskOpenDealsWhileWaiting: { type: int, description: "Open deals with a value while a support case is open. A count; the pipeline, per currency, is HealthPipelineByAccount's." }
   riskFailedPayments: { type: int,      description: "Invoices billing tried to collect and could not." }
-  riskRenewsOn:       { type: string,   description: "The next renewal date, when it falls inside the window and a case is open." }
+  riskRenewsOn:       { type: string,   description: "The next renewal, YYYY-MM-DD: the day a subscription starts its next paid period (the day after its periodEndsOn), when it falls inside the window and a case is open." }
   riskLongestThread:  { type: int,      description: "Replies on the longest open case, when it has run past the threshold." }
   riskHighPriorityCases: { type: int,   description: "Open cases marked urgent or high." }
   riskBilledUnknownToCrm: { type: boolean, description: "True when billing has this account as a customer and the CRM has no record of it." }
@@ -108,9 +108,10 @@ rules:
       WITH DISTINCT a
       MATCH (a)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_SUBSCRIPTION]->(s:BillingSubscription)
       WHERE s.status = 'active' AND s.periodEndsOn IS NOT NULL
-        AND datetime(s.periodEndsOn) >= datetime()
-        AND datetime(s.periodEndsOn) <= datetime() + duration({days: $renewalDays})
-      WITH a, min(s.periodEndsOn) AS renewsOn
+      // The renewal is the day the next paid period starts, the day after periodEndsOn.
+      WITH a, date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}) AS renewal
+      WHERE renewal >= date() AND renewal <= date() + duration({days: $renewalDays})
+      WITH a, toString(min(renewal)) AS renewsOn
 
   - derive: "(a:AtRiskAccount {riskLongestThread: replies})"
     from: |

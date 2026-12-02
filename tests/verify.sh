@@ -153,6 +153,17 @@ failed_by = per_account(V["HealthReceivablesByAccount"], "failedInvoices")
 check("rule: failed payments", sorted(k for k, n in failed_by.items() if n > 0), having("failedPayments"))
 check("rule: billed but unknown to the CRM", sorted(billed - crm), having("billedButUnknownToCrm"))
 check("rule: high-priority cases", sorted(k for k, r in cases.items() if r["highPriority"] > 0), having("highPriorityCases"))
+# A renewal is the day the next paid period starts. The rule's window is today .. today + 120 days
+# (renewalDays' default), on the same nextRenewal the recurring view reports per account.
+import datetime as _dt
+_today = _dt.date.today(); _until = _today + _dt.timedelta(days=120)
+_next = {}
+for r in V["HealthRecurringByAccount"]:
+    if r.get("nextRenewal"): _next[r["accountKey"]] = min(_next.get(r["accountKey"], r["nextRenewal"]), r["nextRenewal"])
+check("rule: renews inside 120 days with a case open", sorted(k for k in cases if k in _next and str(_today) <= _next[k][:10] <= str(_until)), having("renewsOn"))
+for r in V["HealthAtRiskAccounts"]:
+    if r.get("renewsOn") is not None:
+        check("rule value: renewal for %s is its next period start" % r["accountKey"], _next[r["accountKey"]][:10], r["renewsOn"][:10])
 check("rule: long threads (>= 15 replies)", sorted(k for k, r in cases.items() if (r["longestThread"] or 0) >= 15), having("longestThread"))
 unpaid_by = per_account(V["HealthReceivablesByAccount"], "unpaidInvoices")
 deals_by = per_account(V["HealthPipelineByAccount"], "openDeals")
@@ -205,6 +216,13 @@ if both:
         check("  open pipeline of %s in %s = the book's" % (top, cur), round(pipe_cur.get((top, cur), {}).get("openPipeline", 0), 2),
               round(sum(r["amount"] or 0 for r in one if r["status"] == "open" and r["currency"] == cur), 2))
     one = bounded("HealthRecurringForAccount", {"accountKey": top})
+    # The renewal is the day after the current paid period's last day, never the last day itself.
+    def _after(d): return str(_dt.date.fromisoformat(d[:10]) + _dt.timedelta(days=1))
+    check("  renewsOn of %s's subscriptions is the day after periodEndsOn" % top, True,
+          bool(one) and all(r["renewsOn"] == _after(r["periodEndsOn"]) for r in one if r.get("periodEndsOn")))
+    for cur in sorted({r["currency"] for r in one}):
+        check("  next renewal of %s in %s = the book's" % (top, cur), (recur_cur.get((top, cur)) or {}).get("nextRenewal"),
+              min(r["renewsOn"] for r in one if r["currency"] == cur and r.get("renewsOn")))
     for cur in sorted({r["currency"] for r in one} | {c for (k, c) in recur_cur if k == top}):
         check("  per period of %s in %s = the book's" % (top, cur), round(recur_cur.get((top, cur), {}).get("perPeriod", 0), 2),
               round(sum(r["amount"] or 0 for r in one if r["currency"] == cur), 2))
