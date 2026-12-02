@@ -56,7 +56,8 @@ independent, the reasons are read off the account, and another realm — a proje
 - **One company, one account.** An account is keyed by its domain (`accountKey`). Near-named
   companies are DISTINCT accounts — `Acme`, `Acme AB` and `Acme Group` each have their own domain —
   so every `account` / `accountKey` parameter is a domain matched exactly, and `HealthFindAccount`
-  matches a name exactly unless asked for `partial`.
+  matches a name exactly unless asked for `partial`, when the exact match still comes first,
+  flagged `exactName`, then the nearest names. When an exact record exists, answer for it alone.
 - **Open** is status `open`: waiting on us. `pending` waits on the customer and is not counted —
   by the views and the rules alike.
 - **Money is per currency.** Every view that sums money returns one row per account AND currency;
