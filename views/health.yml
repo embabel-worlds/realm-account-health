@@ -45,7 +45,7 @@
 # $accountKey})-[:BILLED_AS]->(…)` — a handful of source calls whatever the book's size.
 # Their `accountKey` is the domain, matched exactly, never a name: near-named companies ('Acme',
 # 'Acme AB', 'Acme Group') are different accounts with different domains. HealthFindAccount turns a
-# name into a domain, exactly by default.
+# name into a domain, exactly by default; asked for candidates, the exact one comes first.
 
 # ── Who the accounts are ──────────────────────────────────────────────────────────────────
 
@@ -65,6 +65,7 @@
     them knows is a customer account, and says how many each holds. Run it before asking about
     accounts across the book. THE answer for "how many accounts do we have" and "how many companies
     does each system know". Counts only; it lists no accounts.
+  synonyms: [client]
   outputLabel: KnownAccountsRow
   cypher: |
     MATCH (k:CrmAccount)
@@ -89,6 +90,7 @@
     (the oldest openedOn). THE answer for "which customers have open support cases" and "who is
     waiting on us" across the whole book. An account absent from this list has nothing open. For
     WHAT the cases are about, HealthOpenCasesByAccount; for one account, HealthCasesForAccount.
+  synonyms: [client, ticket]
   outputLabel: AccountOpenCaseCountsRow
   # The `WITH` that projects `c.accountKey` is load-bearing: it blocks AGGREGATE PUSHDOWN. A helpdesk
   # that can count at the source would otherwise answer `count(c)` with stand-in nodes carrying no
@@ -112,6 +114,7 @@
     HealthOpenCasesByAccount). Not a count of urgent cases alone: for those, filter the cases on
     priority = 'urgent'. The escalation signal behind HealthOpenCaseCountsByAccount; an account
     absent from this list has open cases but none high priority.
+  synonyms: [client, customer, ticket]
   outputLabel: AccountHighPriorityCaseCountsRow
   cypher: |
     MATCH (c:SupportCase)
@@ -129,6 +132,7 @@
     for every account with an open case, read off one sweep of the whole desk. For ONE account ask
     HealthCasesForAccount, which asks the helpdesk about that account alone. Only open cases;
     resolved and pending ones are not here.
+  synonyms: [client, customer, ticket]
   outputLabel: AccountOpenCasesRow
   cypher: |
     MATCH (c:SupportCase)
@@ -148,6 +152,7 @@
     across every account. THE answer for "who have we recently helped". For ONE customer ("what have
     we fixed for <customer>") ask HealthCasesForAccount with status resolved, which asks the
     helpdesk about that account alone. Only resolved cases; open and pending ones are not here.
+  synonyms: [client, ticket]
   outputLabel: AccountResolvedCasesRow
   cypher: |
     MATCH (c:SupportCase)
@@ -174,6 +179,7 @@
     and closed, and a link. THE answer for "what has <customer> raised with support", "how many open
     cases does <customer> have" and "what have we fixed for <customer>". Asks the helpdesk about
     that account alone, not the whole book.
+  synonyms: [client, ticket]
   outputLabel: AccountCaseRow
   params:
     accountKey:
@@ -208,6 +214,7 @@
     the most", "who owes us money" and "who has a failed payment". "The most" means the largest
     AMOUNT, compared within one currency, never the most invoices. An account absent from this list
     owes nothing. For one account's invoices, HealthReceivablesForAccount.
+  synonyms: [client, customer]
   outputLabel: AccountReceivablesRow
   cypher: |
     MATCH (i:BillingInvoice)
@@ -227,6 +234,7 @@
     invoices billing has issued them, and paidInvoices (payment succeeded). THE answer for "is
     <customer> a good payer" and the way to tell a billed account from one billing has never heard
     of. An account absent from this list is not billed.
+  synonyms: [client]
   outputLabel: AccountBillingRow
   cypher: |
     MATCH (i:BillingInvoice)
@@ -245,6 +253,7 @@
     "how much is <customer> worth to us", "who are our biggest customers" and "who renews soon".
     perPeriod is per billing period as each plan defines it: do not annualize it, and where one
     account's plans bill on different intervals it is not one period's revenue.
+  synonyms: [client]
   outputLabel: AccountRecurringRow
   cypher: |
     MATCH (s:BillingSubscription)
@@ -267,6 +276,7 @@
     deal), and how many were won and lost. THE answer for "what are we trying to sell <customer>"
     and "how much pipeline do we have with <customer>". An account absent from this list has no deal
     in the CRM, open or closed. Unweighted: probability is not applied.
+  synonyms: [client, opportunity]
   outputLabel: AccountPipelineRow
   cypher: |
     MATCH (o:Opportunity)
@@ -287,6 +297,7 @@
     it, and a link to open it there. THE way to tell an account sales knows from one it does not: an
     account absent from this list has no record in the CRM at all — customer or prospect — however
     much it is billed or however many cases it has open.
+  synonyms: [client]
   outputLabel: AccountCrmRecordRow
   cypher: |
     MATCH (k:CrmAccount)
@@ -304,6 +315,7 @@
     case: the notes on the company's own CRM record, with their text and date. Part of "does the CRM
     know about this customer's problem". Only accounts with an open case; notes on deals and people
     are in the two views beside it.
+  synonyms: [client, ticket, opportunity]
   outputLabel: OpenCaseCompanyNoteRow
   cypher: |
     MATCH (c:SupportCase)
@@ -322,6 +334,7 @@
     CRM notes on the deals, for accounts with an open case. For every account with an open support
     case: the notes on its DEALS in the CRM, with their text, date and the deal they are on. Only
     accounts with an open case.
+  synonyms: [client, customer, ticket, opportunity]
   outputLabel: OpenCaseDealNoteRow
   cypher: |
     MATCH (c:SupportCase)
@@ -341,6 +354,7 @@
     CRM notes on the people, for accounts with an open case. For every account with an open support
     case: the notes on the PEOPLE the CRM knows there, with their text, date and who they are about.
     Only accounts with an open case.
+  synonyms: [client, customer, ticket]
   outputLabel: OpenCaseContactNoteRow
   cypher: |
     MATCH (c:SupportCase)
@@ -366,6 +380,7 @@
     case subjects, and openPipeline (unweighted, per currency: one row per account and currency).
     THE answer for "are we about to pitch an unhappy customer", "which deals are at risk from
     support problems" and "what should sales know before the next call".
+  synonyms: [client, ticket, opportunity, churn]
   outputLabel: SellingIntoTroubleRow
   cypher: |
     MATCH (c:SupportCase)
@@ -391,6 +406,7 @@
     invoices", "who owes us money and is waiting on support" and "who is not paying and also has a
     problem open" — the accounts where a collections call and a support fix are the same
     conversation.
+  synonyms: [client, customer, ticket]
   outputLabel: OwingAndWaitingRow
   cypher: |
     MATCH (c:SupportCase)
@@ -415,6 +431,7 @@
     pays per billing period, in major units of `currency`; one row per account and currency) and
     nextRenewal. THE answer for "how much recurring revenue is at risk from open support cases" and
     "which unhappy customers renew soonest". Total it per currency, never across.
+  synonyms: [client, ticket, churn]
   outputLabel: RevenueBehindCasesRow
   cypher: |
     MATCH (c:SupportCase)
@@ -440,6 +457,7 @@
     sales has never heard of", "which paying customers are missing from the CRM" and "which
     customers have no account owner". These are business customers in the billing system — nothing
     to do with the user's own household bills.
+  synonyms: [client]
   outputLabel: BilledButUnknownRow
   # A SET, THEN A NEGATION — the shape views/agents.yml uses for every absence. The whole CRM is
   # swept and the accounts it tracks are collected as ONE list of domains; the billing customers
@@ -467,31 +485,45 @@
 # The account must already be an account — keyed by some system's read (HealthKnownAccounts) — or
 # there is nothing to walk out from, and the answer is empty.
 
+# RANKED BY CLOSENESS, NEVER ALPHABETICALLY. The exact account comes first, flagged exactName, then
+# the candidates nearest to what was asked. A candidate whose name contains the term differs from
+# it only by what was added around it, so its edit distance IS the difference in length, and that
+# is the order; those found by their domain alone come after. In alphabetical order a partial
+# search led with whichever near name sorted first, and a caller reading the first row took it.
 - name: HealthFindAccount
   description: >-
-    Find an account's domain from its company name, exactly. Turns a company NAME into its account:
-    the accountKey (domain) and name of every account whose name is exactly `name`. Exact by default
-    because near-named companies are different accounts — 'Acme', 'Acme AB' and 'Acme Group' each
-    have their own domain. Set partial to true to list every account whose name contains `name`,
-    ignoring case, and then pick by domain. Reads the accounts the world already holds; asks no
-    system. Only accounts the world already holds; a company no system has been read for is not
-    found.
+    Find an account's domain from its company name, exactly. Turns a company NAME (or its domain)
+    into its account: the accountKey (domain) and name of every account named exactly `name`.
+    Exact by default because near-named companies are different accounts — 'Acme', 'Acme AB' and
+    'Acme Group' each have their own domain. Set partial to true to list every account whose name
+    or domain contains `name`, ignoring case: the exact match comes FIRST, with exactName true,
+    then the closest names, nearest first (fewest characters added), never alphabetically. When an
+    exact record exists, answer for it alone; a near name is a different company, reported in a
+    separate sentence, never in its figures. Reads the accounts the world already holds; asks no
+    system, so a company no system has been read for is not found.
+  finder: true
+  synonyms: [client, customer]
   params:
     name:
       type: string
       required: true
-      description: "The company's name, exactly as the account holds it ('Acme AB'). Not a domain. A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's. No account with the exact name is the answer."
+      description: "The company's name, exactly as the account holds it ('Acme AB'), or its domain ('acme.com'). A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's, or add them to its own. When an exact record exists (exactName true, the first row), answer for it alone. No account with the exact name is the answer."
     partial:
       type: boolean
       default: false
-      description: "false (the default): exact name only. true: every account whose name contains it, ignoring case: candidates, each a DIFFERENT company unless its name is exactly the one asked about."
+      description: "false (the default): exact name or domain only. true: every account whose name or domain contains it, ignoring case: candidates, the exact one first, each a DIFFERENT company unless exactName is true."
   outputLabel: FoundAccountRow
   cypher: |
     MATCH (a:CustomerAccount)
-    WHERE ($partial AND toLower(a.name) CONTAINS toLower($name)) OR (NOT $partial AND a.name = $name)
+    WHERE ($partial AND (toLower(a.name) CONTAINS toLower($name) OR a.accountKey CONTAINS toLower($name)))
+       OR (NOT $partial AND (a.name = $name OR a.accountKey = $name))
     RETURN a.accountKey AS accountKey, a.name AS account, a.website AS website,
-           a.relationship AS relationship
-    ORDER BY account, accountKey
+           a.relationship AS relationship, a.name = $name OR a.accountKey = $name AS exactName
+    ORDER BY exactName DESC,
+             CASE WHEN toLower(coalesce(account, '')) CONTAINS toLower($name) THEN 0 ELSE 1 END,
+             abs(size(coalesce(account, '')) - size($name)),
+             CASE WHEN toLower(coalesce(account, '')) STARTS WITH toLower($name) THEN 0 ELSE 1 END,
+             account, accountKey
 
 - name: HealthReceivablesForAccount
   description: >-
@@ -500,6 +532,7 @@
     paymentStatus, owed (amount less amountPaid, in major units of `currency`), issuedOn, dueOn and
     a link. Total owed per currency, never across. Asks billing about this domain alone.
     `accountKey` is the domain, exactly ('acme.com').
+  synonyms: [client, customer]
   params:
     accountKey:
       type: string
@@ -520,6 +553,7 @@
     and lost: title, status, stage, amount (unweighted, in major units of `currency`), probability
     (0 to 1) and closeOn (expected close while open, the decision date once won or lost). Open
     first. Asks the CRM about this domain alone. `accountKey` is the domain, exactly ('acme.com').
+  synonyms: [client, customer, opportunity]
   params:
     accountKey:
       type: string
@@ -539,6 +573,7 @@
     subscriptions: product, amount per interval (in major units of `currency`), interval, startedOn
     and periodEndsOn (the next renewal). Sum per currency and interval, never across. Asks billing
     about this domain alone. `accountKey` is the domain, exactly ('acme.com').
+  synonyms: [client, customer]
   params:
     accountKey:
       type: string
