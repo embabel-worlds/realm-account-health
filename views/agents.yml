@@ -27,6 +27,7 @@
   # Acknowledged means a FOLLOW-UP, not a note. A note says somebody knew; a scheduled activity
   # says somebody will do something by a date, which is what "picked up" means to the account's
   # owner — and it is what Steward's repair proposes, so the duty and its repair agree.
+  synonyms: [client, customer, churn]
   cypher: |
     MATCH (k:CrmAccount)
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
@@ -52,6 +53,7 @@
   # open. A meeting counts when the COMPANY is an attendee; one booked with only a person at the
   # company is not seen here, because MEETING_WITH reaches a person's own record, which TRACKED_AS
   # does not key an account by.
+  synonyms: [client, customer, churn]
   cypher: |
     MATCH (m:Meeting)
     WHERE m.startsOn >= toString(date())
@@ -75,6 +77,7 @@
   # Overdue by BILLING's own due date. On a book loaded into a billing system that cannot backdate
   # an invoice (Lago cannot), that date is the load date plus the payment terms, so a freshly loaded
   # book has nothing 14 days overdue yet, and this view says so by answering empty.
+  synonyms: [client, customer]
   cypher: |
     MATCH (k:CrmAccount)
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
@@ -97,6 +100,7 @@
     active subscription in billing: sold, and not being billed. One row per account and currency,
     with the won deals by name and wonValue (their amounts summed in major units of `currency`). THE
     answer for "which won deals are not billing" and the violations of Chaser's second duty.
+  synonyms: [client, customer, opportunity]
   cypher: |
     MATCH (s:BillingSubscription)
     WHERE s.status = 'active'
@@ -120,6 +124,7 @@
   # The routine's trigger, not a duty: a failed payment is an EVENT to react to the day it
   # happens, where an unchased overdue invoice is a CONDITION to keep false. A watch on this view
   # turns a new row into `view.ChaserFailedPayments.changed`, which the routine listens for.
+  synonyms: [client, customer]
   cypher: |
     MATCH (i:BillingInvoice)
     WHERE i.paymentStatus = 'failed'

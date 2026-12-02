@@ -12,6 +12,7 @@
     reasons first. THE answer for "which accounts are at risk", "which customers are in trouble",
     "why is <customer> at risk" and "who needs attention". The reasons are counts and dates, never
     money: for amounts, per currency, read HealthReceivablesByAccount and HealthPipelineByAccount.
+  synonyms: [client, ticket, opportunity, churn]
   outputLabel: AtRiskAccountRow
   params:
     account:
@@ -48,6 +49,7 @@
     THE answer for "is this one unhappy customer or an incident", "which customers have the same
     problem" and "what else is affected by <area>". For the accounts sharing ONE account's areas,
     HealthSharedIssuesForAccount.
+  synonyms: [client, ticket]
   outputLabel: SharedIssueAreaRow
   cypher: |
     MATCH (c:SupportCase)
@@ -67,6 +69,7 @@
     and areas, most in common first. THE answer for "does anyone else have <customer>'s problem".
     Only open cases and only the helpdesk's area-* tags count; the account itself is not listed.
     `accountKey` is the domain, exactly ('acme.com').
+  synonyms: [client, ticket]
   params:
     accountKey:
       type: string
@@ -104,6 +107,7 @@
     `currency`. THE answer for "are any customers withholding payment over a problem" and "which
     unpaid invoices are tied to a support case". It shows the two facts and their order; it does not
     claim the customer said so.
+  synonyms: [client, ticket]
   outputLabel: PossiblyWithheldRow
   cypher: |
     MATCH (i:BillingInvoice)-[w:POSSIBLY_WITHHELD_OVER]->(c:SupportCase)

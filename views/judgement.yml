@@ -85,6 +85,7 @@
   # question, and an urgent case outranks a high one whatever the model made of the words), then
   # mood, and replies only to break ties. The two labels are judged in a WITH so the sort can see
   # them — the same shape OdooDealTriage uses to filter on its triage label.
+  synonyms: [client, ticket]
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
@@ -160,6 +161,7 @@
   # argument of the `coalesce` around `classify`; only accounts it leaves null reach the judge. On
   # the generated book it settles nothing (every account has notes, none quotes a subject), so it
   # costs nothing there and earns its keep on real CRM data.
+  synonyms: [client, ticket, opportunity]
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
