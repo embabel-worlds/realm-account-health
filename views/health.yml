@@ -45,7 +45,7 @@
 # $accountKey})-[:BILLED_AS]->(…)` — a handful of source calls whatever the book's size.
 # Their `accountKey` is the domain, matched exactly, never a name: near-named companies ('Acme',
 # 'Acme AB', 'Acme Group') are different accounts with different domains. HealthFindAccount turns a
-# name into a domain, exactly by default.
+# name into a domain, exactly by default; asked for candidates, the exact one comes first.
 
 # ── Who the accounts are ──────────────────────────────────────────────────────────────────
 
@@ -467,31 +467,43 @@
 # The account must already be an account — keyed by some system's read (HealthKnownAccounts) — or
 # there is nothing to walk out from, and the answer is empty.
 
+# RANKED BY CLOSENESS, NEVER ALPHABETICALLY. The exact account comes first, flagged exactName, then
+# the candidates nearest to what was asked. A candidate whose name contains the term differs from
+# it only by what was added around it, so its edit distance IS the difference in length, and that
+# is the order; those found by their domain alone come after. In alphabetical order a partial
+# search led with whichever near name sorted first, and a caller reading the first row took it.
 - name: HealthFindAccount
   description: >-
-    Find an account's domain from its company name, exactly. Turns a company NAME into its account:
-    the accountKey (domain) and name of every account whose name is exactly `name`. Exact by default
-    because near-named companies are different accounts — 'Acme', 'Acme AB' and 'Acme Group' each
-    have their own domain. Set partial to true to list every account whose name contains `name`,
-    ignoring case, and then pick by domain. Reads the accounts the world already holds; asks no
-    system. Only accounts the world already holds; a company no system has been read for is not
-    found.
+    Find an account's domain from its company name, exactly. Turns a company NAME (or its domain)
+    into its account: the accountKey (domain) and name of every account named exactly `name`.
+    Exact by default because near-named companies are different accounts — 'Acme', 'Acme AB' and
+    'Acme Group' each have their own domain. Set partial to true to list every account whose name
+    or domain contains `name`, ignoring case: the exact match comes FIRST, with exactName true,
+    then the closest names, nearest first (fewest characters added), never alphabetically. When an
+    exact record exists, answer for it alone; a near name is a different company, reported in a
+    separate sentence, never in its figures. Reads the accounts the world already holds; asks no
+    system, so a company no system has been read for is not found.
   params:
     name:
       type: string
       required: true
-      description: "The company's name, exactly as the account holds it ('Acme AB'). Not a domain. A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's. No account with the exact name is the answer."
+      description: "The company's name, exactly as the account holds it ('Acme AB'), or its domain ('acme.com'). A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's, or add them to its own. When an exact record exists (exactName true, the first row), answer for it alone. No account with the exact name is the answer."
     partial:
       type: boolean
       default: false
-      description: "false (the default): exact name only. true: every account whose name contains it, ignoring case: candidates, each a DIFFERENT company unless its name is exactly the one asked about."
+      description: "false (the default): exact name or domain only. true: every account whose name or domain contains it, ignoring case: candidates, the exact one first, each a DIFFERENT company unless exactName is true."
   outputLabel: FoundAccountRow
   cypher: |
     MATCH (a:CustomerAccount)
-    WHERE ($partial AND toLower(a.name) CONTAINS toLower($name)) OR (NOT $partial AND a.name = $name)
+    WHERE ($partial AND (toLower(a.name) CONTAINS toLower($name) OR a.accountKey CONTAINS toLower($name)))
+       OR (NOT $partial AND (a.name = $name OR a.accountKey = $name))
     RETURN a.accountKey AS accountKey, a.name AS account, a.website AS website,
-           a.relationship AS relationship
-    ORDER BY account, accountKey
+           a.relationship AS relationship, a.name = $name OR a.accountKey = $name AS exactName
+    ORDER BY exactName DESC,
+             CASE WHEN toLower(coalesce(account, '')) CONTAINS toLower($name) THEN 0 ELSE 1 END,
+             abs(size(coalesce(account, '')) - size($name)),
+             CASE WHEN toLower(coalesce(account, '')) STARTS WITH toLower($name) THEN 0 ELSE 1 END,
+             account, accountKey
 
 - name: HealthReceivablesForAccount
   description: >-
