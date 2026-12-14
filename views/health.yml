@@ -60,8 +60,7 @@
 # reading a record, and a record not read keys no account.
 #
 # BillingCustomer and SupportCase are OPTIONAL: a world with only a CRM has no billing system or
-# helpdesk, and a plain MATCH on a label no realm supplies ends the query with no row at all. The
-# CRM stays a plain MATCH — a world with no CRM and no other system has no accounts to count.
+# helpdesk, and a plain MATCH on a label no realm supplies ends the query with no row at all.
 - name: HealthKnownAccounts
   description: >-
     How many accounts we have, and how many companies each system knows. Reads the CRM's companies,
