@@ -336,11 +336,11 @@ NO_CRM_KEY = ("CRM companies with no account", sum(not key(c["website"]) for c i
 LEADS = ("leads not yet qualified", sum(not d["qualified"] for d in T["crm"]["deals"]), r"not yet qualified|unqualified")
 GONE = ("companies archived in the CRM", sum(not c["active"] for c in T["crm"]["companies"]), r"archived")
 PAID = ("paid invoices", len(INVOICES) - len(UNPAID), r"paid")
-DRAFT = ("draft and voided invoices (billing lists them apart)", "-", r"draft")
+DRAFT = ("invoices that are not bills: drafts, voided", T["billing"].get("otherInvoices", "-"), r"draft")
 TWO = [NO_CASE_KEY, NOT_OPEN]
 CUR = ("more than one currency", len({i["currency"] for i in INVOICES}), r"currenc")
 IVS = ("more than one billing interval", len({s["interval"] for s in SUBS}), r"interval|month")
-INACTIVE = ("subscriptions not active", "-", r"not active|ended|no active")
+INACTIVE = ("subscriptions not active: ended, or yet to start", T["billing"].get("otherSubscriptions", "-"), r"not active|ended|no active")
 VIEWS = {
     "HealthKnownAccounts": (known, [{}], [NO_CASE_KEY, NO_BILL_KEY, NO_CRM_KEY, GONE], None),
     "HealthAccountSystems": (systems, [{}, {"missingFrom": "crm"}, {"missingFrom": "billing"}, {"missingFrom": "helpdesk"}], [NO_CASE_KEY, GONE], None),

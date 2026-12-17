@@ -36,7 +36,7 @@
     WHERE c.status = 'open'
     WITH p, i, a, collect(DISTINCT c.subject) AS openCases
     OPTIONAL MATCH (a)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(inv:BillingInvoice)
-    WHERE inv.paymentStatus <> 'succeeded'
+    WHERE inv.invoiceStatus = 'finalized' AND inv.paymentStatus <> 'succeeded'
     WITH p, i, a, openCases, inv.currency AS currency, CASE WHEN a IS NOT NULL THEN coalesce(sum(inv.amount - inv.amountPaid), 0) END AS owed
     RETURN p.name AS sender, p.role AS role, i.summary AS issue, i.severity AS severity,
            a.accountKey AS accountKey, a.name AS account, openCases, owed, currency

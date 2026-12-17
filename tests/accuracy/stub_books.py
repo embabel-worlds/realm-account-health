@@ -51,7 +51,7 @@ for c, *a in ((alpha, 10000), (alpha, 5000, "failed", -20), (alpha, 7000, "succe
               (nourl, 33300, "pending", -50), (nourl, 1100, "failed", -3), (gone, 900, "pending", 5), (similar, 12300, "failed", -16), (names, 8800, "pending", -15), (apex, 600),
               (mail, 4400, "failed", -60), (bill, 1500), (bill, 2500, "succeeded"), (names, 100, "pending", None)):
     invoice(c, *a)
-invoice(alpha, 999900, status="draft"); invoice(alpha, 888800, status="voided"); invoice(bill, 777, currency="EUR")
+invoice(alpha, 999900, status="draft"); invoice(alpha, 888800, "failed", -30, status="voided"); invoice(bill, 777, currency="EUR")
 
 
 def case(key, subject, status="open", priority=None, opened=-10, replies=0, tags=(), said=(), closed=None, company="Edge Co"):

@@ -15,7 +15,7 @@ RETURN c.subject, c.priority, c.openedOn
 
 // What it owes, per currency
 MATCH (a:CustomerAccount {accountKey: 'acme.com'})-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-WHERE i.paymentStatus <> 'succeeded'
+WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
 RETURN i.currency AS currency, sum(i.amount - i.amountPaid) AS owed, count(i) AS unpaidInvoices
 
 // Its open deals, per currency, unweighted: a lead nobody has qualified is not a deal
@@ -36,7 +36,7 @@ name becomes a domain through `HealthFindAccount {name: 'Acme AB'}`, which match
 MATCH (c:SupportCase) WHERE c.status = 'open'
 MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
 WITH a, size(collect(c.id)) AS openCases
-MATCH (i:BillingInvoice) WHERE i.paymentStatus <> 'succeeded'
+MATCH (i:BillingInvoice) WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
 MATCH (bc:BillingCustomer)
 MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
 RETURN a.accountKey, a.name, i.currency AS currency, sum(i.amount - i.amountPaid) AS owed, openCases

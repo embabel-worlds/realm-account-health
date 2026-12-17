@@ -72,6 +72,9 @@ independent, the reasons are read off the account, and another realm — a proje
   account AND currency, and what an account pays monthly and yearly are separate rows;
   nothing is added across them. The at-risk reasons are counts, dates and flags, never
   amounts, so they carry no currency; the amounts are in the fact views.
+- **An invoice is a bill only when finalized, and a subscription counts only while active.** Billing is read in
+  every state, so each view and rule says `invoiceStatus = 'finalized'` and `status = 'active'` in its Cypher:
+  drafts, voided invoices and subscriptions that ended or have yet to start are in no figure.
 - **High priority** is urgent OR high. `owed` is `amount - amountPaid`; unpaid is payment not
   succeeded, which includes invoices not yet due. `openPipeline` is unweighted.
 

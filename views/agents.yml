@@ -89,7 +89,7 @@
     MATCH (fa:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT fa.accountKey) AS chased
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
       AND i.dueOn < toString(date() - duration('P14D'))
     MATCH (bc:BillingCustomer)
     MATCH (bc)-[:HAS_INVOICE]->(i)
@@ -145,7 +145,7 @@
   synonyms: [client, customer]
   cypher: |
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus = 'failed'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus = 'failed'
     MATCH (bc:BillingCustomer)
     MATCH (bc)-[:HAS_INVOICE]->(i)
     OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)

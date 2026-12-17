@@ -298,7 +298,7 @@
   outputLabel: AccountReceivablesRow
   cypher: |
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
     MATCH (bc:BillingCustomer)
     MATCH (bc)-[:HAS_INVOICE]->(i)
     OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
@@ -323,9 +323,11 @@
   outputLabel: AccountBillingRow
   cypher: |
     MATCH (i:BillingInvoice)
+    WHERE i.invoiceStatus = 'finalized'
     WITH size(collect(i.number)) AS swept
     MATCH (bc:BillingCustomer)
     OPTIONAL MATCH (bc)-[:HAS_INVOICE]->(inv:BillingInvoice)
+    WHERE inv.invoiceStatus = 'finalized'
     OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
     WITH a, CASE WHEN a IS NULL THEN bc.name END AS unmatched, coalesce(inv.currency, bc.currency) AS currency, bc, inv
     RETURN a.accountKey AS accountKey, coalesce(a.name, unmatched) AS account, collect(DISTINCT bc.name) AS billedAs, currency,
@@ -532,7 +534,7 @@
     WITH a, c ORDER BY c.id
     WITH a, size(collect(c.id)) AS openCases, collect(c.subject) AS subjects
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
     MATCH (bc:BillingCustomer)
     MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
     WITH a, openCases, subjects, i.currency AS currency, size(collect(i.number)) AS unpaidInvoices,
@@ -666,7 +668,7 @@
     OPTIONAL MATCH (a:CustomerAccount {accountKey: $accountKey})
     OPTIONAL MATCH (a)-[:BILLED_AS]->(bc:BillingCustomer)
     OPTIONAL MATCH (bc)-[:HAS_INVOICE]->(i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
     WITH a, collect(DISTINCT bc.name) AS customers, collect(i {.number, .paymentStatus, .amount, .amountPaid, .currency, .issuedOn, .dueOn, .sourceUrl}) AS unpaid
     UNWIND CASE WHEN size(unpaid) = 0 THEN [null] ELSE unpaid END AS i
     RETURN $accountKey AS accountKey, a.name AS account,

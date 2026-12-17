@@ -52,12 +52,15 @@ def billing():
             out, page = out + got[path], got["meta"]["next_page"]
         return out
     interval = {p["code"]: p["interval"] for p in rows("plans")}
+    # Every status, so what a view must leave out is counted: an issued bill is finalized, a subscription billing now is active.
+    subs, invoices = rows("subscriptions", "".join("&status[]=" + s for s in ("active", "pending", "canceled", "terminated"))), rows("invoices")
     return {"customers": [{"id": c["external_id"], "name": c["name"], "website": c["url"], "email": c["email"], "since": c["created_at"], "currency": c["currency"]} for c in rows("customers")],
             "subscriptions": [{"customer": s["external_customer_id"], "product": s["name"], "amount": s["plan_amount_cents"] / 100, "currency": s["plan_amount_currency"],
-                               "interval": interval.get(s["plan_code"]), "ends": s["current_billing_period_ending_at"]} for s in rows("subscriptions", "&status[]=active")],
+                               "interval": interval.get(s["plan_code"]), "ends": s["current_billing_period_ending_at"]} for s in subs if s["status"] == "active"],
+            "otherSubscriptions": sum(s["status"] != "active" for s in subs), "otherInvoices": sum(i["status"] != "finalized" for i in invoices),
             "invoices": [{"customer": i["customer"]["external_id"], "number": i["number"], "pay": i["payment_status"], "currency": i["currency"], "due": i["payment_due_date"], "issued": i["issuing_date"],
                           "amount": i["total_amount_cents"] / 100, "owed": 0 if i["payment_status"] == "succeeded" else (i["total_amount_cents"] - i["total_paid_amount_cents"]) / 100}
-                         for i in rows("invoices", "&status=finalized")]}
+                         for i in invoices if i["status"] == "finalized"]}
 
 
 def support():
