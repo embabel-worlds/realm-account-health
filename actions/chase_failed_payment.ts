@@ -15,17 +15,17 @@ const FOLLOW_UP_DAYS = 3
 
 const failed = await gateway.cypher.query({ cypher: `
   MATCH (lb:LagoBooks {scope:'all'})-[:HAS_INVOICE]->(i:LagoInvoice)
-  WHERE i.paymentStatus = 'failed'
+  WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus = 'failed'
   WITH i, split(i.customerUrl, '//')[1] AS domain
   MATCH (b:OdooBook {scope:'all'})-[:HAS_CUSTOMER]->(k:OdooCustomer)
   WITH i, domain, k, split(split(toString(k.website), '//')[-1], '/')[0] AS host
-  WHERE CASE WHEN host STARTS WITH 'www.' THEN substring(host, 4) ELSE host END = domain
+  WHERE CASE WHEN host STARTS WITH 'www.' THEN substring(host, 4) ELSE host END = domain AND k.archived = false
   RETURN i.number AS invoice, i.amountDueCents / 100.0 AS owed, i.currency AS currency,
          domain, k AS customer
 ` })
 const chasing = await gateway.cypher.query({ cypher: `
   MATCH (b:OdooBook {scope:'all'})-[:HAS_ACTIVITY]->(t:OdooActivity)
-  WHERE t.res_model = 'res.partner'
+  WHERE t.res_model = 'res.partner' AND t.archived = false
   RETURN t.summary AS summary
 ` })
 if (failed.warnings.length || chasing.warnings.length) {
@@ -44,7 +44,7 @@ if (failed.warnings.length || chasing.warnings.length) {
  */
 const threads = await gateway.cypher.query({ cypher: `
   MATCH (lb:LagoBooks {scope:'all'})-[:HAS_INVOICE]->(i:LagoInvoice)
-  WHERE i.paymentStatus = 'failed'
+  WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus = 'failed'
   WITH DISTINCT split(i.customerUrl, '//')[1] AS domain
   MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:ChatwootConversation)
   WHERE c.accountKey = domain

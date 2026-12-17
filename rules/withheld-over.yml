@@ -43,7 +43,7 @@ rules:
   - derive: "(i)-[:POSSIBLY_WITHHELD_OVER {owed: owed, openedOn: openedOn}]->(c)"
     from: |
       MATCH (a:CustomerAccount)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-      WHERE i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
+      WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
       MATCH (a)-[:HAS_CASE]->(c:SupportCase)
       WHERE c.status = 'open' AND c.openedOn IS NOT NULL AND c.openedOn <= i.dueOn
       WITH i, c, i.amount - i.amountPaid AS owed, c.openedOn AS openedOn

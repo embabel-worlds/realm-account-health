@@ -41,7 +41,7 @@ what the next read here sees.
 
 | | Where | What |
 |---|---|---|
-| **Facts** | `views/health.yml` | Per-account facts, each reading ONE system; conjunctions that are one honest query; `HealthKnownAccounts`, which reads every system in full so every company is an account; and the `…ForAccount` views (`HealthCasesForAccount`, `HealthReceivablesForAccount`, `HealthPipelineForAccount`, `HealthRecurringForAccount`), ONE account's facts, asked of each system for that account alone rather than read off the whole book; `HealthFindAccount`, a name to a domain, exactly. |
+| **Facts** | `views/health.yml` | Per-account facts, each reading ONE system; conjunctions that are one honest query; `HealthKnownAccounts`, which reads every system in full so every company is an account; `HealthAccountSystems` and `HealthUnmatchedRecords`, which systems know each account and which records join to none; and the `…ForAccount` views (`HealthCasesForAccount`, `HealthReceivablesForAccount`, `HealthPipelineForAccount`, `HealthRecurringForAccount`), ONE account's facts, asked of each system for that account alone rather than read off the whole book; `HealthFindAccount`, a name to a domain, exactly. |
 | **Models judge** | `views/judgement.yml` | `HealthCaseTriage` — how much each open case hurts the customer, and their mood, from their own words. `HealthCrmAwareness` — does anything sales wrote touch the topic. Materialised, 6h. |
 | **Rules conclude** | `rules/` | `AtRiskAccount` — one definition, seven independent clauses across three systems, each recording its own reason. `SHARES_ISSUE` — two accounts with an open case in the same product area; quadratic over a book, so no view reads it (see below). `POSSIBLY_WITHHELD_OVER` — an unpaid invoice and a case raised before it fell due. Computed when asked; nothing stored. |
 | **Views project** | `views/conclusions.yml` | The small view per rule set that carries its conclusion to every surface, and is what makes the rules run. `HealthSharedIssues` (by product AREA) and `HealthSharedIssuesForAccount` are direct queries and need no rule. |
@@ -60,9 +60,21 @@ independent, the reasons are read off the account, and another realm — a proje
   flagged `exactName`, then the nearest names. When an exact record exists, answer for it alone.
 - **Open** is status `open`: waiting on us. `pending` waits on the customer and is not counted —
   by the views and the rules alike.
-- **Money is per currency.** Every view that sums money returns one row per account AND currency;
-  nothing is added across currencies. The at-risk reasons are counts, dates and flags, never
+- **Open deals** are deals: a lead not yet qualified (the vocabulary's `type`) is not one, and a deal
+  archived without being lost is neither open nor lost.
+- **The systems are joined on the company's domain, and on nothing else.** A record with no domain, or
+  a free mail one, belongs to no account. A view of one system shows it as a row with an empty
+  `accountKey` and `noAccountBecause`; a view that needs two systems cannot, and says so;
+  `HealthUnmatchedRecords` lists them all and `HealthAccountSystems` says which systems know each
+  account and where their names differ. Nothing is joined on a name: companies of exactly the same
+  name under another domain are shown beside, never merged.
+- **Money is per currency, and per billing interval.** Every view that sums money returns one row per
+  account AND currency, and what an account pays monthly and yearly are separate rows;
+  nothing is added across them. The at-risk reasons are counts, dates and flags, never
   amounts, so they carry no currency; the amounts are in the fact views.
+- **An invoice is a bill only when finalized, and a subscription counts only while active.** Billing is read in
+  every state, so each view and rule says `invoiceStatus = 'finalized'` and `status = 'active'` in its Cypher:
+  drafts, voided invoices and subscriptions that ended or have yet to start are in no figure.
 - **High priority** is urgent OR high. `owed` is `amount - amountPaid`; unpaid is payment not
   succeeded, which includes invoices not yet due. `openPipeline` is unweighted.
 
@@ -179,6 +191,12 @@ name no product.
 - Billing sees ACTIVE subscriptions only, so churn cannot be answered (embabel/me#1346).
 
 ## Verify
+
+`tests/accuracy/verify_accuracy.py` holds every view to the three systems' own records: its rows, what
+it leaves out against what it says, and which records join to nothing. It reads the systems directly,
+writes nothing and calls no model. A tidy book joins everything and proves little, so `seed_crm.py`
+(a disposable Odoo) and `stub_books.py` (a stand-in Lago and Chatwoot) hold the awkward companies.
+
 
 `AUTH=user:pass sh tests/verify.sh` — every view by name; the views against each other, per
 currency; one account through the `…ForAccount` views, agreeing with the book in a bounded number

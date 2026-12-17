@@ -15,12 +15,12 @@ RETURN c.subject, c.priority, c.openedOn
 
 // What it owes, per currency
 MATCH (a:CustomerAccount {accountKey: 'acme.com'})-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-WHERE i.paymentStatus <> 'succeeded'
+WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
 RETURN i.currency AS currency, sum(i.amount - i.amountPaid) AS owed, count(i) AS unpaidInvoices
 
-// Its open deals, per currency, unweighted
+// Its open deals, per currency, unweighted: a lead nobody has qualified is not a deal
 MATCH (a:CustomerAccount {accountKey: 'acme.com'})-[:TRACKED_AS]->(:CrmAccount)-[:HAS_OPPORTUNITY]->(o:Opportunity)
-WHERE o.status = 'open'
+WHERE o.status = 'open' AND coalesce(o.type, 'opportunity') = 'opportunity'
 RETURN o.currency AS currency, sum(o.amount) AS openPipeline, collect(o.title) AS deals
 ```
 
@@ -32,11 +32,11 @@ name becomes a domain through `HealthFindAccount {name: 'Acme AB'}`, which match
 
 ```cypher
 // Accounts owing money while waiting on support, per currency
+// The edge and not the property: one case with no domain, or a free mail one, refuses a join on accountKey
 MATCH (c:SupportCase) WHERE c.status = 'open'
-WITH c, c.accountKey AS domain
-MATCH (a:CustomerAccount {accountKey: domain})
-WITH a, count(c) AS openCases
-MATCH (i:BillingInvoice) WHERE i.paymentStatus <> 'succeeded'
+MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+WITH a, size(collect(c.id)) AS openCases
+MATCH (i:BillingInvoice) WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
 MATCH (bc:BillingCustomer)
 MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
 RETURN a.accountKey, a.name, i.currency AS currency, sum(i.amount - i.amountPaid) AS owed, openCases

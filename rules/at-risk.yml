@@ -43,12 +43,12 @@ params:
   longThread:  { type: int, default: 15,  description: "An open case with at least this many replies is a risk on its own." }
 properties:
   riskUnpaidWhileWaiting: { type: int,  description: "Unpaid invoices (payment not succeeded) while a support case is open — possibly one conversation. A count; the amount owed, per currency, is HealthReceivablesByAccount's." }
-  riskOpenDealsWhileWaiting: { type: int, description: "Open deals with a value while a support case is open. A count; the pipeline, per currency, is HealthPipelineByAccount's." }
+  riskOpenDealsWhileWaiting: { type: int, description: "Open deals with a value while a support case is open; leads not yet qualified are not deals, nor deals on a company archived in the CRM. A count; the pipeline, per currency, is HealthPipelineByAccount's." }
   riskFailedPayments: { type: int,      description: "Invoices billing tried to collect and could not." }
   riskRenewsOn:       { type: string,   description: "The next renewal, YYYY-MM-DD: the day a subscription starts its next paid period (the day after its periodEndsOn), when it falls inside the window and a case is open." }
   riskLongestThread:  { type: int,      description: "Replies on the longest open case, when it has run past the threshold." }
   riskHighPriorityCases: { type: int,   description: "Open cases marked urgent or high." }
-  riskBilledUnknownToCrm: { type: boolean, description: "True when billing has this account as a customer and the CRM has no record of it." }
+  riskBilledUnknownToCrm: { type: boolean, description: "True when billing has this account as a customer and the CRM lists no company under its domain: a company archived in the CRM is not listed. The CRM may still hold it with no website, or under another domain." }
 # BOOK SWEEPS, THEN RIDE THE SPINE — the same inversion the fact views in ../views are
 # built on, and the engine's answer to embabel/me#1489. Written as `(a:CustomerAccount)-[:HAS_CASE]->(c)`
 # alone, a demand fetches once PER ACCOUNT, which is refused above `maxAnchors` (200): at 2,030
@@ -79,7 +79,7 @@ rules:
   - derive: "(a:AtRiskAccount {riskUnpaidWhileWaiting: unpaid})"
     from: |
       MATCH (a:CustomerAccount)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-      WHERE i.paymentStatus <> 'succeeded'
+      WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
       WITH a, count(i) AS unpaid
       MATCH (a)-[:HAS_CASE]->(c:SupportCase)
       WHERE c.status = 'open'
@@ -91,14 +91,14 @@ rules:
       MATCH (a:CustomerAccount)-[:HAS_CASE]->(c:SupportCase)
       WHERE c.status = 'open'
       WITH DISTINCT a
-      MATCH (a)-[:TRACKED_AS]->(:CrmAccount)-[:HAS_OPPORTUNITY]->(o:Opportunity)
-      WHERE o.status = 'open' AND o.amount > 0
+      MATCH (a)-[:TRACKED_AS]->(k:CrmAccount)-[:HAS_OPPORTUNITY]->(o:Opportunity)
+      WHERE k.archived = false AND o.status = 'open' AND coalesce(o.type, 'opportunity') = 'opportunity' AND o.amount > 0
       WITH a, count(o) AS deals
 
   - derive: "(a:AtRiskAccount {riskFailedPayments: failed})"
     from: |
       MATCH (a:CustomerAccount)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-      WHERE i.paymentStatus = 'failed'
+      WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus = 'failed'
       WITH a, count(i) AS failed
 
   - derive: "(a:AtRiskAccount {riskRenewsOn: renewsOn})"
@@ -129,5 +129,6 @@ rules:
     from: |
       MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc:BillingCustomer)
       OPTIONAL MATCH (a)-[:TRACKED_AS]->(k:CrmAccount)
+      WHERE k.archived = false
       WITH a, count(k) AS crmRecords
       WHERE crmRecords = 0

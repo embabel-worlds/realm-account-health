@@ -19,14 +19,14 @@
 
 - name: HealthCaseTriage
   description: >-
-    How much each open case hurts the customer, and their mood, judged. Every open support case,
-    judged from everything the customer has written on it: IMPACT on their business (blocked,
-    degraded, inconvenienced, or merely asking for something), read across the whole thread with the
-    latest words weighing most, and their MOOD toward us (frustrated, neutral, positive), read from
-    their most recent messages. THE answer for "which customers are really hurting", "which support
-    cases are serious", "who is frustrated with us" and "which open cases matter" — a 42-reply
-    thread about dark mode is not trouble, and a 7-reply thread from a blocked customer is. Cases
-    with no message from the customer are absent: there is nothing to judge.
+    How much each open case hurts the customer, and their mood, judged. Leaves out pending and
+    resolved cases; every open case beyond the 150 with most replies (openCasesInAll says how many
+    are open); and those the customer has written nothing on, since there is nothing to judge.
+    IMPACT on their business (blocked, degraded, inconvenienced, or merely asking) is read from the
+    opening message and the last seven, the latest weighing most; MOOD (frustrated, neutral,
+    positive) from the last three. Worst first. A case that belongs to no account is here with
+    accountKey empty. Kept up to 6 hours. E.g. "which customers are really hurting?", "who is
+    frustrated with us?"
   # No outputLabel, deliberately: on a MATERIALISED view an outputLabel means "cache member
   # nodes", and a tabular body under it caches nothing and answers EMPTY. Without one the rows
   # themselves are snapshotted, which is what a table of judgements is.
@@ -87,42 +87,47 @@
   # them — the same shape OdooDealTriage uses to filter on its triage label.
   synonyms: [client, ticket]
   cypher: |
+    MATCH (every:SupportCase)
+    WHERE every.status = 'open'
+    WITH size(collect(every.subject)) AS openCasesInAll
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    ORDER BY c.replyCount DESC
+    WITH c, openCasesInAll
+    ORDER BY coalesce(c.replyCount, 0) DESC, c.id
     LIMIT 150
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a, c
+    OPTIONAL MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, c, openCasesInAll
     MATCH (c)-[:HAS_MESSAGE]->(m:SupportMessage)
     WHERE m.fromCustomer AND NOT coalesce(m.internal, false)
-    WITH a, c, m
+    WITH a, c, openCasesInAll, m
     ORDER BY m.sentOn, m.id
-    WITH a, c, collect(m.body) AS wrote
-    WITH a, c, size(wrote) AS customerMessages,
+    WITH a, c, openCasesInAll, collect(m.body) AS wrote
+    WITH a, c, openCasesInAll, size(wrote) AS customerMessages,
          reduce(t = '', x IN wrote[0..1] + wrote[1..][-7..] | t + ' | ' + x) AS said,
          reduce(t = '', x IN wrote[-3..] | t + ' | ' + x) AS saidLately
-    WITH a, c, customerMessages,
+    WITH a, c, openCasesInAll, customerMessages,
          classify(said, 'blocked,degraded,inconvenienced,asking',
            'Each item is what one business customer wrote across a support case about a software product: their messages oldest first, separated by |. Judge how much the problem hurts THEIR business NOW. A later message outweighs an earlier one: a workaround or a fix reported mid-thread lowers the impact, and a report that it got worse raises it. blocked: something they rely on does not work and they have no workaround. degraded: it works badly or intermittently, or a workaround is costing them. inconvenienced: a nuisance or cosmetic fault. asking: a question, or a request for something that does not exist yet.') AS impact,
          classify(saidLately, 'frustrated,neutral,positive',
            'Each item is the most recent thing one business customer wrote on a support case, up to three messages oldest first, separated by |. Judge the tone of the writer toward the vendor NOW from the words actually used, not from how serious the problem is.') AS mood
     RETURN a.accountKey AS accountKey, a.name AS account, c.id AS caseId, c.subject AS subject,
            c.priority AS priority, c.replyCount AS replies, customerMessages, c.openedOn AS openedOn,
-           impact, mood
+           impact, mood, openCasesInAll
     ORDER BY CASE impact WHEN 'blocked' THEN 0 WHEN 'degraded' THEN 1 WHEN 'inconvenienced' THEN 2 ELSE 3 END,
              CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
              CASE mood WHEN 'frustrated' THEN 0 WHEN 'neutral' THEN 1 ELSE 2 END,
-             replies DESC
+             replies DESC, caseId
 
 - name: HealthCrmAwareness
   description: >-
-    Whether sales knows about each account's open support problem. For every account with an open
-    support case that the CRM tracks: does ANYTHING sales has written — on the company, its deals or
-    its people — touch the topic of what support is dealing with? `aware` or `unaware`, judged by a
-    model from the notes and the case subjects. THE answer for "does sales know about this
-    customer's problem", "which open cases are not reflected in the CRM" and "where is sales blind".
-    One opinion: check it against the notes.
+    Whether sales knows about each account's open support problem. Leaves out accounts beyond the
+    150 with the longest open threads (accountsInAll says how many have an open case); accounts with
+    no CRM record under their domain; pending and resolved cases; cases that belong to no
+    account; companies archived in the CRM and notes on archived people; and what the CRM logged itself, which nobody wrote. Does ANYTHING sales has written, on the company, its deals or its people, touch what
+    support is dealing with? aware or unaware, judged by a model from the notes and the case
+    subjects; unaware with noteCount 0 means nothing was written. One opinion: check it against the
+    notes. Kept up to 6 hours. E.g. "does sales know about this customer's problem?", "where is
+    sales blind?"
   # No outputLabel, deliberately: on a MATERIALISED view an outputLabel means "cache member
   # nodes", and a tabular body under it caches nothing and answers EMPTY. Without one the rows
   # themselves are snapshotted, which is what a table of judgements is.
@@ -165,31 +170,40 @@
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a, collect(DISTINCT [c.id, c.subject]) AS caseRows, max(c.replyCount) AS longestThread
-    ORDER BY longestThread DESC
+    MATCH (waiting:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH size(collect(DISTINCT waiting.accountKey)) AS accountsInAll
+    MATCH (c2:SupportCase)
+    WHERE c2.status = 'open'
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c2)
+    WITH a, accountsInAll, collect(DISTINCT [c2.id, c2.subject]) AS caseRows, max(coalesce(c2.replyCount, 0)) AS longestThread
+    ORDER BY longestThread DESC, a.accountKey
     LIMIT 150
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)
     OPTIONAL MATCH (k)-[:HAS_NOTE]->(onCompany:AccountNote)
-    WITH a, k, caseRows, collect(DISTINCT onCompany.body) AS companyNotes
+    WHERE onCompany.writtenBy = 'person'
+    WITH a, k, accountsInAll, caseRows, collect(DISTINCT onCompany.body) AS companyNotes
     OPTIONAL MATCH (k)-[:HAS_OPPORTUNITY]->(:Opportunity)-[:HAS_NOTE]->(onDeal:AccountNote)
-    WITH a, k, caseRows, companyNotes, collect(DISTINCT onDeal.body) AS dealNotes
-    OPTIONAL MATCH (k)-[:HAS_ACCOUNT_CONTACT]->(:AccountContact)-[:HAS_NOTE]->(onPerson:AccountNote)
+    WHERE onDeal.writtenBy = 'person'
+    WITH a, k, accountsInAll, caseRows, companyNotes, collect(DISTINCT onDeal.body) AS dealNotes
+    OPTIONAL MATCH (k)-[:HAS_ACCOUNT_CONTACT]->(person:AccountContact)-[:HAS_NOTE]->(onPerson:AccountNote)
+    WHERE onPerson.writtenBy = 'person' AND person.archived = false
     // Each list is aggregated into its OWN variable and joined in the next WITH. Written as
     // `companyNotes + dealNotes + collect(...)` in one item, the carried lists are not grouping keys,
     // and the engine evaluated it without complaint and dropped the deal and contact notes.
-    WITH a, caseRows, companyNotes, dealNotes, collect(DISTINCT onPerson.body) AS personNotes
-    WITH a, caseRows, companyNotes + dealNotes + personNotes AS noteRows
-    WITH a, caseRows, noteRows, size(caseRows) AS openCases, size(noteRows) AS noteCount,
+    WITH a, k, accountsInAll, caseRows, companyNotes, dealNotes, collect(DISTINCT onPerson.body) AS personNotes
+    // The CRM may keep the domain as several companies: an account is one row, with the notes on all of them.
+    WITH a, accountsInAll, caseRows, collect(companyNotes + dealNotes + personNotes) AS perRecord
+    WITH a, accountsInAll, caseRows, reduce(all = [], r IN perRecord | all + r) AS noteRows
+    WITH a, accountsInAll, caseRows, noteRows, size(caseRows) AS openCases, size(noteRows) AS noteCount,
          reduce(t = '', x IN caseRows | t + ' | ' + x[1]) AS problems,
          reduce(t = '', x IN noteRows | t + ' | ' + coalesce(x, '')) AS written
-    RETURN a.accountKey AS accountKey, a.name AS account, openCases, noteCount,
+    RETURN a.accountKey AS accountKey, a.name AS account, openCases, noteCount, accountsInAll,
            [x IN caseRows | x[1]] AS subjects,
            coalesce(CASE WHEN written = '' THEN 'unaware'
                          WHEN any(x IN caseRows WHERE toLower(written) CONTAINS toLower(x[1])) THEN 'aware' END,
            classify('OPEN SUPPORT PROBLEMS: ' + problems + '  ||  WHAT SALES HAS WRITTEN IN THE CRM: ' + CASE WHEN written = '' THEN '(nothing)' ELSE written END,
              'aware,unaware',
              'Each item lists what a customer has open with SUPPORT, then everything SALES has written about that customer in the CRM (HTML tags are noise). Decide whether sales knows about the topic. aware: any CRM note touches the SAME TOPIC as any support item, in any words - for example a support item about data residency and a note saying the customer is concerned about GDPR or data residency, or a support item asking for a report builder and a note about custom reporting needs. unaware: no note touches any of the support topics; the notes are only about deals, renewals, stakeholders or the company in general.', {ai: {model: 'workhorse'}})) AS crmAwareness
-    ORDER BY account
+    ORDER BY account, accountKey

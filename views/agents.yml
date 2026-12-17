@@ -18,19 +18,22 @@
 
 - name: StewardUnacknowledgedRisk
   description: >-
-    At-risk accounts with no follow-up scheduled in the CRM. Accounts at risk that nobody has picked
-    up: no follow-up is scheduled on the company in the CRM. One row per account, with every reason
-    it is at risk (counts, dates and flags; amounts are in the fact views, per currency). THE answer
-    for "which at-risk accounts has nobody acknowledged" and the violations of Steward's first duty.
-    An at-risk account the CRM has never heard of is always here: it cannot be followed up where it
-    is not.
+    At-risk accounts with no follow-up scheduled in the CRM. Leaves out at-risk accounts with ANY
+    follow-up on the company's own CRM record, overdue ones too. A follow-up already done, on a deal
+    or a person there, or on a company archived in the CRM, does not count, so such an account is still here. One row per account, with every reason
+    it is at risk as HealthAtRiskAccounts gives them (counts, dates and flags, no amounts). An
+    at-risk account with no CRM record under its domain is always here: it cannot be followed up
+    where it is not. E.g. "which at-risk accounts has nobody acknowledged?" The violations of
+    Steward's first duty.
   # Acknowledged means a FOLLOW-UP, not a note. A note says somebody knew; a scheduled activity
   # says somebody will do something by a date, which is what "picked up" means to the account's
   # owner — and it is what Steward's repair proposes, so the duty and its repair agree.
   synonyms: [client, customer, churn]
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
+    WHERE f.archived = false
     MATCH (fa:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT fa.accountKey) AS acknowledged
     MATCH (a:AtRiskAccount)
@@ -40,15 +43,16 @@
            a.riskOpenDealsWhileWaiting AS openDealsWhileWaiting, a.riskHighPriorityCases AS highPriorityCases,
            a.riskLongestThread AS longestThread, a.riskRenewsOn AS renewsOn,
            a.riskBilledUnknownToCrm AS unknownToCrm
-    ORDER BY account
+    ORDER BY account, accountKey
 
 - name: StewardRenewalsWithoutCall
   description: >-
-    At-risk renewals within 60 days with no call booked. At-risk accounts that renew within 60 days
-    and have no call booked with them between now and the renewal. One row per account, with its
-    renewal date. THE answer for "which risky renewals have no call booked" and the violations of
-    Steward's second duty. A meeting booked only with a person at the company, not the company
-    record, is not seen.
+    At-risk renewals within 60 days with no call booked. Leaves out accounts whose renewal is not a
+    risk (no open support case), renewals later than 60 days, and accounts with ANY meeting still to
+    come with the company, even one after the renewal. A meeting called off (archived), or with a
+    company archived in the CRM, does not count, and one booked only with a person at the company is not seen, so that account is still here. One row per account, with its earliest
+    renewal. E.g. "which risky renewals have no call booked?" The violations of Steward's second
+    duty.
   # The renewal is the one at-risk carries: a renewal inside the rule's window while a case is
   # open. A meeting counts when the COMPANY is an attendee; one booked with only a person at the
   # company is not seen here, because MEETING_WITH reaches a person's own record, which TRACKED_AS
@@ -56,8 +60,9 @@
   synonyms: [client, customer, churn]
   cypher: |
     MATCH (m:Meeting)
-    WHERE m.startsOn >= toString(date())
+    WHERE m.archived = false AND m.startsOn >= toString(date())
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (m)-[:MEETING_WITH]->(k)
     MATCH (ma:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT ma.accountKey) AS booked
@@ -66,40 +71,50 @@
       AND substring(a.riskRenewsOn, 0, 10) <= toString(date() + duration('P60D'))
       AND NOT a.accountKey IN booked
     RETURN a.accountKey AS accountKey, a.name AS account, substring(a.riskRenewsOn, 0, 10) AS renewsOn
-    ORDER BY renewsOn
+    ORDER BY renewsOn, accountKey
 
 - name: ChaserUnchasedOverdue
   description: >-
-    Invoices over 14 days overdue that nobody is chasing. Invoices more than 14 days past due,
-    unpaid, on an account nobody is chasing: no follow-up is scheduled on the company in the CRM.
-    One row per invoice, most owed first. THE answer for "which overdue invoices is nobody chasing"
-    and the violations of Chaser's first duty.
+    Invoices over 14 days overdue that nobody is chasing. Leaves out invoices less overdue, with no
+    due date, paid, draft or voided; and every invoice of an account with ANY follow-up on the
+    company's own CRM record. A follow-up already done, on a deal or a person, or on a company archived
+    in the CRM, does not count. One row per invoice,
+    by amount owed whatever the currency; owed and dueOn are billing's. A customer that belongs to
+    no account is here too, with accountKey empty and noAccountBecause saying why: whether anybody
+    is chasing it cannot be known. E.g. "which overdue invoices is nobody chasing?" The violations
+    of Chaser's first duty.
   # Overdue by BILLING's own due date. On a book loaded into a billing system that cannot backdate
   # an invoice (Lago cannot), that date is the load date plus the payment terms, so a freshly loaded
   # book has nothing 14 days overdue yet, and this view says so by answering empty.
   synonyms: [client, customer]
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
+    WHERE f.archived = false
     MATCH (fa:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT fa.accountKey) AS chased
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded' AND i.dueOn IS NOT NULL
       AND i.dueOn < toString(date() - duration('P14D'))
     MATCH (bc:BillingCustomer)
-    MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
-    WHERE NOT a.accountKey IN chased
-    RETURN a.accountKey AS accountKey, a.name AS account, i.number AS invoice, i.dueOn AS dueOn,
+    MATCH (bc)-[:HAS_INVOICE]->(i)
+    OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
+    WITH chased, bc, i, a WHERE a IS NULL OR NOT a.accountKey IN chased
+    RETURN a.accountKey AS accountKey, coalesce(a.name, bc.name) AS account, bc.name AS billedAs, i.number AS invoice, i.dueOn AS dueOn,
            i.amount - i.amountPaid AS owed, i.currency AS currency, i.paymentStatus AS paymentStatus,
-           i.sourceUrl AS invoiceUrl
-    ORDER BY owed DESC
+           i.sourceUrl AS invoiceUrl, CASE WHEN a IS NULL THEN 'billing holds no company website for it' END AS noAccountBecause
+    ORDER BY owed DESC, invoice
 
 - name: ChaserWonWithoutSubscription
   description: >-
-    Accounts with a won deal and no active subscription. Accounts with a deal won in the CRM and no
-    active subscription in billing: sold, and not being billed. One row per account and currency,
-    with the won deals by name and wonValue (their amounts summed in major units of `currency`). THE
-    answer for "which won deals are not billing" and the violations of Chaser's second duty.
+    Accounts with a won deal and no active subscription. Leaves out accounts billing has an active
+    subscription for, whatever it is for, and open, lost and archived deals. One row per account and
+    currency, with the CRM's won deals by name and wonValue, their amounts added. inBilling false:
+    billing has no customer under this domain, which may be the same company kept under another. Won
+    deals that belong to no account are here too, with accountKey empty and noAccountBecause saying
+    why (a deal on a company archived in the CRM is one of them): billing cannot be asked about them. E.g. "which won deals are not billing?" The violations
+    of Chaser's second duty.
   synonyms: [client, customer, opportunity]
   cypher: |
     MATCH (s:BillingSubscription)
@@ -107,29 +122,41 @@
     MATCH (bc:BillingCustomer)
     MATCH (sa:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_SUBSCRIPTION]->(s)
     WITH collect(DISTINCT sa.accountKey) AS billing
+    MATCH (any:BillingCustomer)
+    MATCH (ba:CustomerAccount)-[:BILLED_AS]->(any)
+    WITH billing, collect(DISTINCT ba.accountKey) AS customers
     MATCH (o:Opportunity)
     WHERE o.status = 'won'
-    MATCH (k:CrmAccount)
-    MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o)
-    WHERE NOT a.accountKey IN billing
-    RETURN a.accountKey AS accountKey, a.name AS account, o.currency AS currency,
-           collect(o.title) AS wonDeals, sum(o.amount) AS wonValue
-    ORDER BY wonValue DESC
+    OPTIONAL MATCH (k:CrmAccount)-[:HAS_OPPORTUNITY]->(o)
+    WHERE k.archived = false
+    OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH billing, customers, o, k, a WHERE a IS NULL OR NOT a.accountKey IN billing
+    WITH customers, a, CASE WHEN a IS NULL THEN coalesce(k.name, '') END AS unmatched, CASE WHEN a IS NULL THEN k.website END AS website, o ORDER BY o.title
+    RETURN a.accountKey AS accountKey, coalesce(a.name, CASE WHEN unmatched <> '' THEN unmatched END) AS account, o.currency AS currency,
+           collect(o.title) AS wonDeals, sum(o.amount) AS wonValue,
+           CASE WHEN a IS NOT NULL THEN a.accountKey IN customers END AS inBilling,
+           CASE WHEN unmatched IS NULL THEN null WHEN unmatched = '' THEN 'the deal is filed on no company the CRM lists'
+                WHEN website IS NULL THEN 'the CRM holds no website for it' ELSE 'its website is not a company domain: ' + website END AS noAccountBecause
+    ORDER BY wonValue DESC, accountKey, account, currency
 
 - name: ChaserFailedPayments
   description: >-
-    Every invoice whose payment failed, with its account. Every invoice billing tried to collect and
-    could not, with its account. One row per invoice. THE answer for "which payments failed". Watch
-    this view to fire Chaser's routine when a payment newly fails.
+    Every invoice whose payment failed, with its account. Leaves out invoices not yet tried
+    (pending), paid ones, drafts and voided ones. One row per invoice, billing's figures: never add
+    two currencies. One whose customer belongs to no account is here too, with accountKey empty and
+    noAccountBecause saying why. E.g. "which payments failed?" Watched to fire Chaser's routine when
+    a payment newly fails.
   # The routine's trigger, not a duty: a failed payment is an EVENT to react to the day it
   # happens, where an unchased overdue invoice is a CONDITION to keep false. A watch on this view
   # turns a new row into `view.ChaserFailedPayments.changed`, which the routine listens for.
   synonyms: [client, customer]
   cypher: |
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus = 'failed'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus = 'failed'
     MATCH (bc:BillingCustomer)
-    MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
-    RETURN a.accountKey AS accountKey, a.name AS account, i.number AS invoice,
-           i.amount - i.amountPaid AS owed, i.currency AS currency, i.sourceUrl AS invoiceUrl
+    MATCH (bc)-[:HAS_INVOICE]->(i)
+    OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
+    RETURN a.accountKey AS accountKey, coalesce(a.name, bc.name) AS account, bc.name AS billedAs, i.number AS invoice,
+           i.amount - i.amountPaid AS owed, i.currency AS currency, i.sourceUrl AS invoiceUrl,
+           CASE WHEN a IS NULL THEN 'billing holds no company website for it' END AS noAccountBecause
     ORDER BY account, invoice

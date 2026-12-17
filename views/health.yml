@@ -3,10 +3,7 @@
 # FACTS PER ACCOUNT (the first group): one fact about every account that has it, keyed by
 # `accountKey`. Each reads ONE system and joins it to the CustomerAccount spine. A surface
 # composes them by accountKey — that is how the Account Signals app builds every signal it
-# shows, including the ones that need an ABSENCE ("no open case", "nothing written since"),
-# which one query cannot yet say reliably: a multi-hop OPTIONAL MATCH in a later stage reads as
-# null, silently (embabel/me#1348). A fact view either has a row for an account or does not, and
-# that is an absence nobody has to trust an engine about.
+# shows, including the ones that need an ABSENCE ("no open case", "nothing written since").
 #
 # CONJUNCTIONS (the second group): the Bad things that ARE one honest query, for a caller who is
 # not the app — a question asked in words, an agent over MCP. Each is "accounts with this AND
@@ -18,188 +15,282 @@
 # `closeOn`. Which CRM, helpdesk and billing system answer is the world's business, and these views
 # run unchanged over any that sign the vocabulary's contract.
 #
+# WHAT A JOIN LOSES IS SAID. The systems are joined on one thing, the company's domain, and a record
+# without one belongs to no account. A view of ONE system keeps such records as rows with an empty
+# accountKey and the reason, so its rows always add up to what that system holds; a view of TWO cannot
+# show them, and says so. Nothing is ever joined on a name, however alike. tests/accuracy holds every
+# view to the systems' own records.
+#
 # THE SHAPE EVERY VIEW HAS, and why. A question about the whole book starts with a SWEEP by the bare
 # vocabulary label — `MATCH (c:SupportCase)` — which the installed product answers through its book
-# door in a call or a page walk. Only then does it join to accounts:
-#
-#   - a SupportCase carries `accountKey` itself (the contract asks it to), so the account is a value
-#     match on the spine and costs nothing;
-#   - a CRM or billing record does not, so the join is the spine's own edge, TRACKED_AS or
-#     BILLED_AS. Those ask the product about one account at a time, which is refused above a few
-#     hundred accounts; after the sweep they are answered from the swept records instead (the edge's
-#     `ridesHub`, see the vocabulary README, "Reading a whole system").
-#
-# Written the other way round — `(a:CustomerAccount)-[:HAS_CASE]->(c)` first — the answers are the
-# same on a small book and refused on a real one.
+# door in a call or a page walk. Only then does it join to accounts, by the spine's own edge (HAS_CASE,
+# TRACKED_AS, BILLED_AS), which the swept records answer (the edge's `ridesHub`, see the vocabulary
+# README, "Reading a whole system"). Written the other way round — `(a:CustomerAccount)-[:HAS_CASE]->(c)`
+# first — the answers are the same on a small book and refused on a real one. The edge is used, never
+# `{accountKey: c.accountKey}`: the edge compares domains as the spine writes them, and one case with no
+# domain, or one in capitals, made the property match refuse the whole view.
 #
 # Every view name carries the prefix because view names resolve globally across realms. Money is in
-# major units of `currency`, and NEVER added across currencies: every view that sums money groups by
-# `currency`, so an account billed in two currencies has two rows, one per currency, and a reader
-# who wants one number per account has to choose a currency first — which is the honest position.
+# major units of `currency`, and NEVER added across currencies, nor across billing intervals: every view
+# that sums money groups by them, so an account billed in two currencies has two rows.
 #
-# ONE ACCOUNT IS THE OTHER SHAPE. A book-wide view sweeps every system because it is about every
-# account; asked about one account, a sweep would list every record in every system to keep one
-# company's. So the `…ForAccount` views take the account's domain and ask each system about it
-# alone: HealthCasesForAccount pins the case's own accountKey, which the helpdesk's company door
-# answers; billing and the CRM walk out from the account, `(a:CustomerAccount {accountKey:
-# $accountKey})-[:BILLED_AS]->(…)` — a handful of source calls whatever the book's size.
-# Their `accountKey` is the domain, matched exactly, never a name: near-named companies ('Acme',
-# 'Acme AB', 'Acme Group') are different accounts with different domains. HealthFindAccount turns a
-# name into a domain, exactly by default; asked for candidates, the exact one comes first.
+# ONE ACCOUNT IS THE OTHER SHAPE. The `…ForAccount` views take the account's domain and ask each system
+# about it alone, a handful of source calls whatever the book's size. Their `accountKey` is the domain,
+# matched exactly, never a name: near-named companies ('Acme', 'Acme AB', 'Acme Group') are different
+# accounts with different domains. HealthFindAccount turns a name into a domain, exactly by default.
 
 # ── Who the accounts are ──────────────────────────────────────────────────────────────────
 
 # A company becomes a CustomerAccount when one of the systems' realms keys it, and that happens as
 # the system's records are READ. Nothing reads them ahead of a question yet (embabel/me#1368), so a
 # surface that wants every account first asks this, which reads each system's whole population by
-# its bare vocabulary label. It names no product — the surface it replaces walked one view per
-# product, by name — and the engine counts a read like this as the spine being built, so the
-# questions after it stop warning SPINE_NOT_BUILT.
+# its bare vocabulary label.
 #
-# `collect`, never `count`: a source that can count at the source would answer `count` without
-# reading a record, and a record not read keys no account.
+# `collect`, never `count`, in every view here that then joins to the account: a source that can count
+# at the source answers `count(c)` with stand-ins that carry no key, and the join finds no account for
+# any of them, silently. `MATCH (b:BillingCustomer) OPTIONAL MATCH (a)-[:BILLED_AS]->(b) RETURN count(b),
+# count(a)` says 12 and 0 of a book where ten have an account.
 - name: HealthKnownAccounts
   description: >-
-    How many accounts we have, and how many companies each system knows. Reads the CRM's companies,
-    the billing system's customers and the helpdesk's cases in full, so that every company any of
-    them knows is a customer account, and says how many each holds. Run it before asking about
-    accounts across the book. THE answer for "how many accounts do we have" and "how many companies
-    does each system know". Counts only; it lists no accounts.
+    How many accounts we have, and how many each system knows. Leaves out companies archived in the
+    CRM. An account is one company domain, whichever system holds it. Each system's records are
+    counted whole, then those that belong to no account (…WithNoAccount: they carry no company
+    domain, and HealthUnmatchedRecords lists them), then the accounts it knows. accountsInAllThree
+    are in the CRM, billing and the helpdesk. Reading it makes every company an account, so run it
+    before asking across the book. E.g. "how many accounts do we have?", "how many companies does
+    each system know?"
   synonyms: [client]
   outputLabel: KnownAccountsRow
   cypher: |
     MATCH (k:CrmAccount)
-    WITH size(collect(k.name)) AS crmCompanies
+    WHERE k.archived = false
+    OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH collect({system: 'crm', name: k.name, key: ka.accountKey}) AS crm
     MATCH (b:BillingCustomer)
-    WITH crmCompanies, size(collect(b.name)) AS billingCustomers
+    OPTIONAL MATCH (ba:CustomerAccount)-[:BILLED_AS]->(b)
+    WITH crm, collect({system: 'billing', name: b.name, key: ba.accountKey}) AS billing
     MATCH (c:SupportCase)
-    WITH crmCompanies, billingCustomers, size(collect(c.subject)) AS supportCases
-    MATCH (a:CustomerAccount)
-    RETURN crmCompanies, billingCustomers, supportCases, count(a) AS accounts
+    OPTIONAL MATCH (ca:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH crm, billing, collect({system: 'support', name: c.subject, key: ca.accountKey}) AS support
+    UNWIND crm + billing + support AS r
+    WITH size(crm) AS crmCompanies, size(billing) AS billingCustomers, size(support) AS supportCases, r.key AS key,
+         sum(CASE WHEN r.system = 'crm' THEN 1 ELSE 0 END) AS inCrm,
+         sum(CASE WHEN r.system = 'billing' THEN 1 ELSE 0 END) AS inBilling,
+         sum(CASE WHEN r.system = 'support' THEN 1 ELSE 0 END) AS inSupport
+    RETURN crmCompanies, billingCustomers, supportCases,
+           sum(CASE WHEN key IS NULL THEN inCrm ELSE 0 END) AS crmCompaniesWithNoAccount,
+           sum(CASE WHEN key IS NULL THEN inBilling ELSE 0 END) AS billingCustomersWithNoAccount,
+           sum(CASE WHEN key IS NULL THEN inSupport ELSE 0 END) AS supportCasesWithNoAccount,
+           sum(CASE WHEN key IS NOT NULL THEN 1 ELSE 0 END) AS accounts,
+           sum(CASE WHEN key IS NOT NULL AND inCrm > 0 THEN 1 ELSE 0 END) AS accountsInCrm,
+           sum(CASE WHEN key IS NOT NULL AND inBilling > 0 THEN 1 ELSE 0 END) AS accountsInBilling,
+           sum(CASE WHEN key IS NOT NULL AND inSupport > 0 THEN 1 ELSE 0 END) AS accountsInSupport,
+           sum(CASE WHEN key IS NOT NULL AND inCrm > 0 AND inBilling > 0 AND inSupport > 0 THEN 1 ELSE 0 END) AS accountsInAllThree
+
+- name: HealthAccountSystems
+  description: >-
+    Which systems know each account, and what each calls it. Leaves out records that belong to no
+    account (HealthUnmatchedRecords), and companies archived in the CRM. One row per account: inCrm,
+    inBilling, inSupport, the CRM's and billing's own names for it, and namesDiffer when those are
+    not the same. Systems are joined on the company's domain alone, never on a name, so one company
+    kept under two domains is two accounts here. missingFrom narrows to the accounts one system
+    lacks; every account by default. E.g. "which customers are missing from the CRM?" (missingFrom
+    crm), "which accounts does billing not know?" (missingFrom billing), "where do the CRM and
+    billing disagree on a company's name?"
+  synonyms: [client, customer]
+  outputLabel: AccountSystemsRow
+  params:
+    missingFrom:
+      type: string
+      default: ""
+      choices: ["", "crm", "billing", "helpdesk"]
+      description: "Only accounts this system has no record of: crm, billing or helpdesk (no case in any status). Empty = every account."
+  cypher: |
+    MATCH (k:CrmAccount)
+    WHERE k.archived = false
+    OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH collect({system: 'crm', name: k.name, key: ka.accountKey}) AS crm
+    MATCH (b:BillingCustomer)
+    OPTIONAL MATCH (ba:CustomerAccount)-[:BILLED_AS]->(b)
+    WITH crm, collect({system: 'billing', name: b.name, key: ba.accountKey}) AS billing
+    MATCH (c:SupportCase)
+    OPTIONAL MATCH (ca:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH crm, billing, collect({system: 'support', name: c.subject, key: ca.accountKey}) AS support
+    UNWIND crm + billing + support AS r
+    WITH r WHERE r.key IS NOT NULL
+    WITH r.key AS accountKey, collect(DISTINCT CASE WHEN r.system = 'crm' THEN r.name END) AS crmNames,
+         collect(DISTINCT CASE WHEN r.system = 'billing' THEN r.name END) AS billingNames,
+         sum(CASE WHEN r.system = 'support' THEN 1 ELSE 0 END) AS supportCases
+    WHERE $missingFrom = '' OR ($missingFrom = 'crm' AND size(crmNames) = 0)
+       OR ($missingFrom = 'billing' AND size(billingNames) = 0) OR ($missingFrom = 'helpdesk' AND supportCases = 0)
+    RETURN accountKey, size(crmNames) > 0 AS inCrm, size(billingNames) > 0 AS inBilling, supportCases > 0 AS inSupport,
+           crmNames, billingNames, supportCases,
+           size(crmNames) > 0 AND size(billingNames) > 0 AND NOT all(n IN billingNames WHERE n IN crmNames) AS namesDiffer
+    ORDER BY accountKey
+
+- name: HealthUnmatchedRecords
+  description: >-
+    Records no account could be made from, so no other system's facts reach them. Leaves out records
+    that do belong to an account, and companies archived in the CRM. One row per CRM company,
+    billing customer or support case that carries no company domain: which system holds it, what it
+    is called there, and why. Every by-account view shows these with an empty accountKey, and every
+    view that needs two systems leaves them out. sameNameAccounts lists accounts of EXACTLY that
+    name, which may be the same company kept under a domain another system has: nothing is joined on
+    it. E.g. "which customers can't be matched between systems, and why?", "which CRM companies have
+    no website?"
+  synonyms: [client, customer]
+  outputLabel: UnmatchedRecordRow
+  cypher: |
+    MATCH (k:CrmAccount)
+    WHERE k.archived = false
+    OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH collect({system: 'CRM', record: k.name, name: k.name, key: ka.accountKey, url: k.sourceUrl,
+                  why: CASE WHEN k.website IS NULL THEN 'no website' ELSE 'its website is not a company domain: ' + k.website END}) AS crm
+    MATCH (b:BillingCustomer)
+    OPTIONAL MATCH (ba:CustomerAccount)-[:BILLED_AS]->(b)
+    WITH crm, collect({system: 'billing', record: b.name, name: b.name, key: ba.accountKey, url: b.sourceUrl, why: 'no company website'}) AS billing
+    MATCH (c:SupportCase)
+    OPTIONAL MATCH (ca:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH crm, billing, collect({system: 'helpdesk', record: c.subject, name: null, key: ca.accountKey, url: c.sourceUrl,
+                  why: CASE WHEN c.accountKey IS NULL THEN 'no company domain' ELSE 'a free mail or malformed domain: ' + c.accountKey END}) AS support
+    WITH crm + billing + support AS records
+    WITH records, [r IN records WHERE r.key IS NOT NULL AND r.name IS NOT NULL | {key: r.key, name: r.name}] AS named
+    UNWIND [r IN records WHERE r.key IS NULL] AS r
+    RETURN r.system AS system, r.record AS record, r.why AS reason, r.url AS url,
+           [n IN named WHERE n.name = r.name | n.key] AS sameNameAccounts
+    ORDER BY system, record, url
 
 # ── Facts per account ─────────────────────────────────────────────────────────────────────
 
-# HOW MANY, and WHICH, are two questions with different costs — so they are two views. Triage
-# ("which accounts are in trouble") asks the counting question across every account; the detail pane
-# asks the collecting one about the handful it is showing.
 - name: HealthOpenCaseCountsByAccount
   description: >-
-    How many open support cases each account has, across the whole book. Per account: HOW MANY
-    support cases a customer is still waiting on (status open; pending means waiting on the customer
-    and is not counted) — openCases, longestThread (most replies on one of them) and firstOpened
-    (the oldest openedOn). THE answer for "which customers have open support cases" and "who is
-    waiting on us" across the whole book. An account absent from this list has nothing open. For
-    WHAT the cases are about, HealthOpenCasesByAccount; for one account, HealthCasesForAccount.
+    How many open support cases each account has, across the whole book. Leaves out pending cases
+    (waiting on the customer) and resolved ones. An account not listed has nothing open. openCases,
+    longestThread (most replies on one) and firstOpened (the oldest openedOn), the helpdesk's. Open
+    cases that belong to no account are a row of their own, with accountKey empty and
+    noAccountBecause saying why. E.g. "which customers have open support cases?", "who is waiting on
+    us?" What they are about: HealthOpenCasesByAccount; one account: HealthCasesForAccount.
   synonyms: [client, ticket]
   outputLabel: AccountOpenCaseCountsRow
-  # The `WITH` that projects `c.accountKey` is load-bearing: it blocks AGGREGATE PUSHDOWN. A helpdesk
-  # that can count at the source would otherwise answer `count(c)` with stand-in nodes carrying no
-  # properties, and the account match would read null off every one.
-  #
-  # Only accounts the spine knows are reported, deliberately: a case whose accountKey matches no
-  # account is a desk record for a company nobody sells to or bills.
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    RETURN a.accountKey AS accountKey, a.name AS account, count(c) AS openCases,
-           max(c.replyCount) AS longestThread, min(c.openedOn) AS firstOpened
-    ORDER BY openCases DESC, longestThread DESC
+    OPTIONAL MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, CASE WHEN a IS NULL THEN c.accountKey END AS domain, c
+    RETURN a.accountKey AS accountKey, a.name AS account, size(collect(c.id)) AS openCases,
+           max(coalesce(c.replyCount, 0)) AS longestThread, min(c.openedOn) AS firstOpened,
+           CASE WHEN a IS NULL AND domain IS NULL THEN 'the case carries no company domain' WHEN a IS NULL THEN 'a free mail or malformed domain: ' + domain END AS noAccountBecause
+    ORDER BY openCases DESC, longestThread DESC, accountKey
 
 - name: HealthHighPriorityCaseCountsByAccount
   description: >-
-    How many open urgent-or-high priority cases each account has. Per account: how many of the open
-    support cases are high priority, meaning priority URGENT or HIGH (the same "highPriority" as
-    HealthOpenCasesByAccount). Not a count of urgent cases alone: for those, filter the cases on
-    priority = 'urgent'. The escalation signal behind HealthOpenCaseCountsByAccount; an account
-    absent from this list has open cases but none high priority.
+    How many open urgent-or-high priority cases each account has. Leaves out pending and resolved
+    cases, and open ones of medium, low or no priority; an account not listed may still have those.
+    Urgent and high are counted apart (urgentCases, highCases) and together (highPriorityCases).
+    Cases that belong to no account are a row of their own, with accountKey empty and
+    noAccountBecause saying why. E.g. "which accounts have escalated cases?", "who has urgent cases
+    open?"
   synonyms: [client, customer, ticket]
   outputLabel: AccountHighPriorityCaseCountsRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open' AND c.priority IN ['urgent', 'high']
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    RETURN a.accountKey AS accountKey, a.name AS account, count(c) AS highPriorityCases
-    ORDER BY highPriorityCases DESC
+    OPTIONAL MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, CASE WHEN a IS NULL THEN c.accountKey END AS domain, c
+    RETURN a.accountKey AS accountKey, a.name AS account, size(collect(c.id)) AS highPriorityCases,
+           sum(CASE WHEN c.priority = 'urgent' THEN 1 ELSE 0 END) AS urgentCases,
+           sum(CASE WHEN c.priority = 'high' THEN 1 ELSE 0 END) AS highCases,
+           CASE WHEN a IS NULL AND domain IS NULL THEN 'the case carries no company domain' WHEN a IS NULL THEN 'a free mail or malformed domain: ' + domain END AS noAccountBecause
+    ORDER BY highPriorityCases DESC, accountKey
 
 - name: HealthOpenCasesByAccount
   description: >-
-    What each account's open support cases are about, across the whole book. Per account: WHAT the
-    open support cases are about — their subjects, ids and links, alongside the same counts
-    (highPriority counts priority urgent OR high). The detail behind HealthOpenCaseCountsByAccount,
-    for every account with an open case, read off one sweep of the whole desk. For ONE account ask
-    HealthCasesForAccount, which asks the helpdesk about that account alone. Only open cases;
-    resolved and pending ones are not here.
+    What each account's open support cases are about, across the whole book. Leaves out pending and
+    resolved cases. An account not listed has nothing open. Per account: the subjects, ids and
+    links, with the same counts as HealthOpenCaseCountsByAccount; highPriority counts urgent OR
+    high. Cases that belong to no account are a row of their own, with accountKey empty and
+    noAccountBecause saying why. E.g. "what are customers waiting on us for?" One account:
+    HealthCasesForAccount, which asks the helpdesk about it alone.
   synonyms: [client, customer, ticket]
   outputLabel: AccountOpenCasesRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    RETURN a.accountKey AS accountKey, a.name AS account, count(c) AS openCases,
+    OPTIONAL MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, CASE WHEN a IS NULL THEN c.accountKey END AS domain, c
+    ORDER BY c.id
+    RETURN a.accountKey AS accountKey, a.name AS account, size(collect(c.id)) AS openCases,
            sum(CASE WHEN c.priority IN ['urgent', 'high'] THEN 1 ELSE 0 END) AS highPriority,
-           max(c.replyCount) AS longestThread, min(c.openedOn) AS firstOpened,
-           collect(c.subject) AS subjects, collect(c.id) AS caseIds, collect(c.sourceUrl) AS caseUrls
-    ORDER BY openCases DESC, longestThread DESC
+           max(coalesce(c.replyCount, 0)) AS longestThread, min(c.openedOn) AS firstOpened,
+           collect(c.subject) AS subjects, collect(c.id) AS caseIds, collect(c.sourceUrl) AS caseUrls,
+           CASE WHEN a IS NULL AND domain IS NULL THEN 'the case carries no company domain' WHEN a IS NULL THEN 'a free mail or malformed domain: ' + domain END AS noAccountBecause
+    ORDER BY openCases DESC, longestThread DESC, accountKey
 
 - name: HealthResolvedCasesByAccount
   description: >-
-    Each account's resolved support cases: how many, and the latest. Per account: the support cases
-    that have been RESOLVED — resolvedCases, lastResolved (the latest closedOn) and their subjects,
-    across every account. THE answer for "who have we recently helped". For ONE customer ("what have
-    we fixed for <customer>") ask HealthCasesForAccount with status resolved, which asks the
-    helpdesk about that account alone. Only resolved cases; open and pending ones are not here.
+    Each account's resolved support cases: how many, and the latest. Leaves out open and pending
+    cases. An account not listed has had none resolved. lastResolved is the latest closedOn, empty
+    when the helpdesk recorded no closing day. Cases that belong to no account are a row of their
+    own, with accountKey empty and noAccountBecause saying why. E.g. "who have we recently helped?"
+    What we fixed for ONE customer: HealthCasesForAccount with status resolved.
   synonyms: [client, ticket]
   outputLabel: AccountResolvedCasesRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'resolved'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    RETURN a.accountKey AS accountKey, a.name AS account, count(c) AS resolvedCases,
-           max(c.closedOn) AS lastResolved, collect(c.subject) AS subjects
-    ORDER BY lastResolved DESC
+    OPTIONAL MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, CASE WHEN a IS NULL THEN c.accountKey END AS domain, c
+    ORDER BY c.id
+    RETURN a.accountKey AS accountKey, a.name AS account, size(collect(c.id)) AS resolvedCases,
+           max(c.closedOn) AS lastResolved, collect(c.subject) AS subjects,
+           CASE WHEN a IS NULL AND domain IS NULL THEN 'the case carries no company domain' WHEN a IS NULL THEN 'a free mail or malformed domain: ' + domain END AS noAccountBecause
+    ORDER BY coalesce(lastResolved, '') DESC, accountKey
 
-# ONE account, asked of the helpdesk for that account alone. The per-account views above read the
-# whole book, which is right for a question about the whole book; filtering their rows to answer about
-# one company reads every case on the desk to keep a handful. A case carries the vocabulary's
-# `accountKey`, so pinning it names no product and lets the helpdesk's realm fetch that company alone
-# (realm-chatwoot: one call per 25 of its cases, where the sweep is one per 25 on the whole desk).
-#
-# The pin is written on the case, as a plain equality on the parameter, and that is load-bearing: it
-# is what the engine reads as "this company only". The optional status is tested on a plain variable
-# after a WITH, so an empty parameter cannot be lifted into the fetch and filter out every row.
+# ONE account, asked of the helpdesk for that account alone: pinning the case's accountKey lets the
+# helpdesk's realm fetch that company's cases and no others, where the views above read the whole desk.
 - name: HealthCasesForAccount
   description: >-
-    One account's support cases, asked of the helpdesk for it alone. One account's support cases,
-    open first and newest first: subject, status, priority, kind, who raised it, when it was opened
-    and closed, and a link. THE answer for "what has <customer> raised with support", "how many open
-    cases does <customer> have" and "what have we fixed for <customer>". Asks the helpdesk about
-    that account alone, not the whole book.
+    One account's support cases, asked of the helpdesk for it alone. Leaves out cases kept under any
+    other domain: a subdomain, or none at all (HealthUnmatchedRecords). Every status by default;
+    `status` narrows it. Open first, newest first; casesFound counts them. No case is one row saying
+    so, with casesFound 0; so is an argument that is no account key (a company name: find the
+    account with HealthFindAccount first) or one no account holds. E.g. "what has <customer>
+    raised with support?", "how many open cases does <customer> have?" (status open), "what have we fixed for <customer>?" (status resolved).
   synonyms: [client, ticket]
   outputLabel: AccountCaseRow
   params:
     accountKey:
       type: string
       required: true
-      description: "The account's domain, exactly: lower case, no www, e.g. acme.com."
+      description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
     status:
       type: string
       default: ""
-      description: "Only this status, exactly: open, pending or resolved. Empty = every status."
+      choices: ["", "open", "pending", "resolved"]
+      description: "Only this status: open, pending (waiting on the customer) or resolved. Empty = every status."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    MATCH (c:SupportCase)
-    WHERE c.accountKey = $accountKey
-    WITH c, c.status AS caseStatus
-    WHERE ($status = '' OR caseStatus = $status)
-    RETURN c.accountKey AS accountKey, c.id AS caseId, c.status AS status, c.subject AS subject,
-           c.priority AS priority, c.kind AS kind, c.requesterName AS requester,
-           c.requesterEmail AS requesterEmail, c.openedOn AS openedOn, c.closedOn AS closedOn,
-           c.replyCount AS replies, c.sourceUrl AS url
-    ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
+    OPTIONAL MATCH (c:SupportCase)
+    WHERE c.accountKey = key AND ($status = '' OR c.status = $status)
+    WITH shaped, a, collect(CASE WHEN c IS NOT NULL THEN {id: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
+                 requester: c.requesterName, email: c.requesterEmail, opened: c.openedOn, closed: c.closedOn,
+                 replies: c.replyCount, url: c.sourceUrl} END) AS cases
+    UNWIND CASE WHEN size(cases) = 0 THEN [null] ELSE cases END AS c
+    RETURN $accountKey AS accountKey, size(cases) AS casesFound,
+           CASE WHEN size(cases) > 0 THEN 'found'
+                WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                ELSE 'THE HELPDESK HAS NO SUCH CASE UNDER THIS DOMAIN' END AS answer,
+           c.id AS caseId, c.status AS status, c.subject AS subject,
+           c.priority AS priority, c.kind AS kind, c.requester AS requester,
+           c.email AS requesterEmail, c.opened AS openedOn, c.closed AS closedOn,
+           c.replies AS replies, c.url AS url
+    ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, openedOn DESC, caseId DESC
 
 # Billing records carry no accountKey (the vocabulary leaves a billing system to reach the account by
 # BILLED_AS), so these sweep the billing customers AND the records, then join. The invoice and
@@ -207,43 +298,55 @@
 # customer sweep: one page walk per kind, never one call per customer.
 - name: HealthReceivablesByAccount
   description: >-
-    What each account owes us, per currency, most owed first. Per account and CURRENCY, MOST OWED
-    FIRST: what is owed and not collected — owed (amount less amountPaid, in major units of
-    `currency`), unpaidInvoices (payment not succeeded, which includes invoices not yet due),
-    failedInvoices (collection tried and failed), and links. THE answer for "which accounts owe us
-    the most", "who owes us money" and "who has a failed payment". "The most" means the largest
-    AMOUNT, compared within one currency, never the most invoices. An account absent from this list
-    owes nothing. For one account's invoices, HealthReceivablesForAccount.
+    What each account owes us, per currency, most owed first. Leaves out paid invoices, and drafts
+    and voided ones, which billing does not count as issued. An account not listed owes nothing.
+    Billing's figures: an invoice kept only in the CRM is not here. One row per account and
+    currency: never add two. owed (amount less what was paid), unpaidInvoices (not yet due ones
+    too), failedInvoices (collection tried and failed), and billedAs, billing's own name for it.
+    Customers that belong to no account are rows too, with accountKey empty and noAccountBecause
+    saying why. E.g. "which accounts owe us the most?", "who has a failed payment?" One account:
+    HealthReceivablesForAccount.
   synonyms: [client, customer]
   outputLabel: AccountReceivablesRow
   cypher: |
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
     MATCH (bc:BillingCustomer)
-    MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
-    RETURN a.accountKey AS accountKey, a.name AS account, i.currency AS currency,
-           count(i) AS unpaidInvoices,
+    MATCH (bc)-[:HAS_INVOICE]->(i)
+    OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
+    WITH a, CASE WHEN a IS NULL THEN bc.name END AS unmatched, i.currency AS currency, bc, i ORDER BY i.number
+    RETURN a.accountKey AS accountKey, coalesce(a.name, unmatched) AS account, collect(DISTINCT bc.name) AS billedAs, currency,
+           size(collect(i.number)) AS unpaidInvoices,
            sum(CASE WHEN i.paymentStatus = 'failed' THEN 1 ELSE 0 END) AS failedInvoices,
            sum(i.amount - i.amountPaid) AS owed,
-           collect(i.number) AS invoices, collect(i.sourceUrl) AS invoiceUrls
-    ORDER BY owed DESC
+           collect(i.number) AS invoices, collect(i.sourceUrl) AS invoiceUrls,
+           CASE WHEN a IS NULL THEN 'billing holds no company website for it' END AS noAccountBecause
+    ORDER BY owed DESC, accountKey, account, currency
 
 - name: HealthBillingByAccount
   description: >-
-    How many invoices each account was sent, and how many were paid. Per account and currency:
-    invoices billing has issued them, and paidInvoices (payment succeeded). THE answer for "is
-    <customer> a good payer" and the way to tell a billed account from one billing has never heard
-    of. An account absent from this list is not billed.
+    How many invoices each account was sent, and how many were paid. Leaves out drafts and voided
+    invoices. An account not listed is not a billing customer; one that is and has had no invoice is
+    listed with 0. One row per account and currency: invoices issued, and paidInvoices (payment
+    succeeded). Customers that belong to no account are rows too, with accountKey empty and
+    noAccountBecause saying why. E.g. "is <customer> a good payer?", "which customers have never
+    been invoiced?"
   synonyms: [client]
   outputLabel: AccountBillingRow
   cypher: |
     MATCH (i:BillingInvoice)
+    WHERE i.invoiceStatus = 'finalized'
+    WITH size(collect(i.number)) AS swept
     MATCH (bc:BillingCustomer)
-    MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
-    RETURN a.accountKey AS accountKey, a.name AS account, i.currency AS currency,
-           count(i) AS invoices,
-           sum(CASE WHEN i.paymentStatus = 'succeeded' THEN 1 ELSE 0 END) AS paidInvoices
-    ORDER BY invoices DESC
+    OPTIONAL MATCH (bc)-[:HAS_INVOICE]->(inv:BillingInvoice)
+    WHERE inv.invoiceStatus = 'finalized'
+    OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
+    WITH a, CASE WHEN a IS NULL THEN bc.name END AS unmatched, coalesce(inv.currency, bc.currency) AS currency, bc, inv
+    RETURN a.accountKey AS accountKey, coalesce(a.name, unmatched) AS account, collect(DISTINCT bc.name) AS billedAs, currency,
+           size(collect(inv.number)) AS invoices,
+           sum(CASE WHEN inv.paymentStatus = 'succeeded' THEN 1 ELSE 0 END) AS paidInvoices,
+           CASE WHEN a IS NULL THEN 'billing holds no company website for it' END AS noAccountBecause
+    ORDER BY invoices DESC, accountKey, account, currency
 
 # A RENEWAL IS THE NEXT PERIOD'S START. The vocabulary's periodEndsOn is the last day of the paid
 # period the billing system is in now, computed by it on the subscription's anchor (its start day
@@ -251,127 +354,157 @@
 # day after, when the next period starts. Every renewal here is that day, never periodEndsOn itself.
 - name: HealthRecurringByAccount
   description: >-
-    What each account pays per billing period, per currency. Per account and currency: what they pay
-    on a schedule — activeSubscriptions, perPeriod (the sum of their per-period prices, in major
-    units of `currency`), the products, and nextRenewal (the earliest day one of them starts its next
-    paid period: the day after its periodEndsOn, the renewal). THE answer for
-    "how much is <customer> worth to us", "who are our biggest customers" and "who renews soon".
-    perPeriod is per billing period as each plan defines it: do not annualize it, and where one
-    account's plans bill on different intervals it is not one period's revenue.
+    What each account pays per billing period, per currency and period length. Leaves out
+    subscriptions that are not active: ended, cancelled or not yet started. An account not listed
+    pays nothing on a schedule. One row per account, currency and interval: a monthly and a yearly
+    price are never added, nor two currencies. perPeriod is the price of one such period, before
+    usage and tax. nextRenewal is the earliest day one of them starts its next paid period.
+    Customers that belong to no account are rows too, with accountKey empty and noAccountBecause
+    saying why. E.g. "how much does each customer pay us a month?", "who are our biggest
+    subscribers?", "who renews soonest?"
   synonyms: [client]
   outputLabel: AccountRecurringRow
   cypher: |
     MATCH (s:BillingSubscription)
     WHERE s.status = 'active'
     MATCH (bc:BillingCustomer)
-    MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)-[:HAS_SUBSCRIPTION]->(s)
-    RETURN a.accountKey AS accountKey, a.name AS account, s.currency AS currency,
-           count(s) AS activeSubscriptions, sum(s.amount) AS perPeriod,
-           min(toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}))) AS nextRenewal, collect(s.product) AS products
-    ORDER BY perPeriod DESC
+    MATCH (bc)-[:HAS_SUBSCRIPTION]->(s)
+    OPTIONAL MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
+    OPTIONAL MATCH (s)-[:ON_PLAN]->(p:BillingPlan)
+    WITH a, CASE WHEN a IS NULL THEN bc.name END AS unmatched, s.currency AS currency, coalesce(s.interval, p.interval) AS interval, bc, s ORDER BY s.product
+    RETURN a.accountKey AS accountKey, coalesce(a.name, unmatched) AS account, collect(DISTINCT bc.name) AS billedAs, currency, interval,
+           size(collect(s.product)) AS activeSubscriptions, sum(s.amount) AS perPeriod,
+           min(toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}))) AS nextRenewal, collect(s.product) AS products,
+           CASE WHEN a IS NULL THEN 'billing holds no company website for it' END AS noAccountBecause
+    ORDER BY perPeriod DESC, accountKey, account, currency, interval
 
 # CRM records carry no accountKey either; TRACKED_AS is the join. The CrmAccount sweep is every
-# company the CRM knows, prospects included — the population TRACKED_AS reaches, which is what
-# makes riding it sound (a sweep of paying customers only would lose every prospect without a word).
+# company the CRM lists, prospects included. `type` is the vocabulary's word for a lead not yet
+# qualified; a CRM that has no such thing leaves it empty, and everything it holds is a deal.
 - name: HealthPipelineByAccount
   description: >-
-    Each account's deals: open pipeline per currency, won and lost. Per account and currency: the
-    deals sales has with them — openPipeline (the UNWEIGHTED sum of open deals' amounts, in major
-    units of `currency`), the open deals by name, nextClose (the earliest expected close of an open
-    deal), and how many were won and lost. THE answer for "what are we trying to sell <customer>"
-    and "how much pipeline do we have with <customer>". An account absent from this list has no deal
-    in the CRM, open or closed. Unweighted: probability is not applied.
+    Each account's deals: open pipeline per currency, and how many won, lost or archived. Leaves out
+    leads not yet qualified; a company archived in the CRM is no account. An account not listed has no deal.
+    The CRM's figures, one row per account and currency: never add two. openPipeline is the sum of
+    OPEN deals' amounts, not weighted by probability; nextClose the earliest expected close.
+    archivedDeals were put away without being lost. crmRecords above 1: the CRM keeps the domain as
+    several companies, added here. Deals that belong to no account are rows too, with accountKey
+    empty and noAccountBecause saying why; a deal on a company archived in the CRM is one of them. E.g. "how much open pipeline do we have with each
+    account?", "what are we trying to sell <customer>?"
   synonyms: [client, opportunity]
   outputLabel: AccountPipelineRow
   cypher: |
     MATCH (o:Opportunity)
-    MATCH (k:CrmAccount)
-    MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o)
-    RETURN a.accountKey AS accountKey, a.name AS account, o.currency AS currency,
-           sum(CASE WHEN o.status = 'open' THEN o.amount ELSE 0 END) AS openPipeline,
+    WHERE coalesce(o.type, 'opportunity') = 'opportunity'
+    OPTIONAL MATCH (k:CrmAccount)-[:HAS_OPPORTUNITY]->(o)
+    WHERE k.archived = false
+    OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH a, CASE WHEN a IS NULL THEN coalesce(k.name, '') END AS unmatched, CASE WHEN a IS NULL THEN k.website END AS website,
+         o.currency AS currency, k, o ORDER BY o.title
+    RETURN a.accountKey AS accountKey, coalesce(a.name, CASE WHEN unmatched <> '' THEN unmatched END) AS account, currency,
+           sum(CASE WHEN o.status = 'open' THEN o.amount ELSE 0.0 END) AS openPipeline,
            sum(CASE WHEN o.status = 'open' THEN 1 ELSE 0 END) AS openDeals,
            sum(CASE WHEN o.status = 'won' THEN 1 ELSE 0 END) AS wonDeals,
            sum(CASE WHEN o.status = 'lost' THEN 1 ELSE 0 END) AS lostDeals,
+           sum(CASE WHEN o.status = 'archived' THEN 1 ELSE 0 END) AS archivedDeals,
            collect(CASE WHEN o.status = 'open' THEN o.title END) AS openDealNames,
-           min(CASE WHEN o.status = 'open' THEN o.closeOn END) AS nextClose
-    ORDER BY openPipeline DESC
+           min(CASE WHEN o.status = 'open' THEN o.closeOn END) AS nextClose,
+           size(collect(DISTINCT k.sourceUrl)) AS crmRecords,
+           CASE WHEN unmatched IS NULL THEN null WHEN unmatched = '' THEN 'the deal is filed on no company the CRM lists'
+                WHEN website IS NULL THEN 'the CRM holds no website for it' ELSE 'its website is not a company domain: ' + website END AS noAccountBecause
+    ORDER BY openPipeline DESC, accountKey, account, currency
 
 - name: HealthCrmRecordByAccount
   description: >-
-    Which accounts the CRM has a record of, with a link to it. Per account: the CRM's own record of
-    it, and a link to open it there. THE way to tell an account sales knows from one it does not: an
-    account absent from this list has no record in the CRM at all — customer or prospect — however
-    much it is billed or however many cases it has open.
+    Which accounts the CRM has a record of, with a link to it. Leaves out companies archived in the
+    CRM. One row per CRM record: a domain the CRM keeps as several companies has several. Records
+    that belong to no account are rows too, with accountKey empty and noAccountBecause saying why.
+    An account not listed has no CRM record UNDER ITS DOMAIN; the CRM may still hold the company
+    with no website, or another: HealthBilledButUnknownToCrm shows those of the same name. E.g.
+    "which accounts are in the CRM?", "open <customer> in the CRM".
   synonyms: [client]
   outputLabel: AccountCrmRecordRow
   cypher: |
     MATCH (k:CrmAccount)
-    MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
-    RETURN a.accountKey AS accountKey, a.name AS account, k.website AS website,
-           k.sourceUrl AS crmUrl
-    ORDER BY account
+    WHERE k.archived = false
+    OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
+    RETURN a.accountKey AS accountKey, a.name AS account, k.name AS crmName, k.website AS website,
+           k.sourceUrl AS crmUrl,
+           CASE WHEN a IS NOT NULL THEN null WHEN k.website IS NULL THEN 'the CRM holds no website for it' ELSE 'its website is not a company domain: ' + k.website END AS noAccountBecause
+    ORDER BY crmName, crmUrl
 
 # The three notes views answer only for accounts with an open case, so they start from the cases.
 # The note edges (HAS_NOTE, HAS_ACCOUNT_CONTACT, HAS_OPPORTUNITY) are asked of the CRM for those
 # accounts' records, which a product realm may answer in batches; TRACKED_AS rides the company sweep.
 - name: HealthCompanyNotesForOpenCases
   description: >-
-    CRM notes on the company, for accounts with an open case. For every account with an open support
-    case: the notes on the company's own CRM record, with their text and date. Part of "does the CRM
-    know about this customer's problem". Only accounts with an open case; notes on deals and people
-    are in the two views beside it.
+    CRM notes on the company, for accounts with an open case. Leaves out accounts with no open case;
+    notes on its deals and its people (two other views have those); companies archived in the CRM;
+    and system messages. An account
+    with an open case that is not listed has no such note, or no CRM record under its domain. One
+    row per note on the company's own CRM record: its text, and the day it was written. E.g. "does
+    the CRM know about this customer's problem?", with the two beside it.
   synonyms: [client, ticket, opportunity]
   outputLabel: OpenCaseCompanyNoteRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH DISTINCT c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_NOTE]->(n:AccountNote)
+    WHERE n.writtenBy = 'person'
     RETURN a.accountKey AS accountKey, 'the company' AS writtenOn, k.name AS subject,
            n.writtenOn AS date, n.body AS body
-    ORDER BY date DESC
+    ORDER BY date DESC, accountKey, subject, body
 
 - name: HealthDealNotesForOpenCases
   description: >-
-    CRM notes on the deals, for accounts with an open case. For every account with an open support
-    case: the notes on its DEALS in the CRM, with their text, date and the deal they are on. Only
-    accounts with an open case.
+    CRM notes on the deals, for accounts with an open case. Leaves out accounts with no open case;
+    notes on the company and its people (two other views have those); companies archived in the CRM;
+    and system messages. An
+    account with an open case that is not listed has no such note, or no CRM record under its
+    domain. One row per note on a deal, won and lost ones too: its text, the day, and the deal. E.g.
+    "does the CRM know about this customer's problem?", with the two beside it.
   synonyms: [client, customer, ticket, opportunity]
   outputLabel: OpenCaseDealNoteRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH DISTINCT c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (n:AccountNote)
+    WHERE n.writtenBy = 'person'
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o:Opportunity)-[:HAS_NOTE]->(n)
     RETURN a.accountKey AS accountKey, 'a deal' AS writtenOn, o.title AS subject,
            n.writtenOn AS date, n.body AS body
-    ORDER BY date DESC
+    ORDER BY date DESC, accountKey, subject, body
 
 - name: HealthContactNotesForOpenCases
   description: >-
-    CRM notes on the people, for accounts with an open case. For every account with an open support
-    case: the notes on the PEOPLE the CRM knows there, with their text, date and who they are about.
-    Only accounts with an open case.
+    CRM notes on the people, for accounts with an open case. Leaves out accounts with no open case;
+    notes on the company and its deals (two other views have those); companies archived in the CRM and
+    archived people; and system messages. An account
+    with an open case that is not listed has no such note, or no CRM record under its domain. One
+    row per note on a person the CRM files under the company: its text, the day, and who. E.g. "does
+    the CRM know about this customer's problem?", with the two beside it.
   synonyms: [client, customer, ticket]
   outputLabel: OpenCaseContactNoteRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH DISTINCT c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_ACCOUNT_CONTACT]->(p:AccountContact)-[:HAS_NOTE]->(n:AccountNote)
+    WHERE n.writtenBy = 'person' AND p.archived = false
     RETURN a.accountKey AS accountKey, 'a contact' AS writtenOn, p.name AS subject,
            n.writtenOn AS date, n.body AS body
-    ORDER BY date DESC
+    ORDER BY date DESC, accountKey, subject, body
 
 # ── Conjunctions ──────────────────────────────────────────────────────────────────────────
 #
@@ -380,150 +513,163 @@
 
 - name: HealthSellingIntoTrouble
   description: >-
-    Accounts with an open deal AND an open support case. Accounts where sales has an OPEN DEAL and
-    the customer has an OPEN SUPPORT CASE, largest open pipeline first — the longest thread, the
-    case subjects, and openPipeline (unweighted, per currency: one row per account and currency).
-    THE answer for "are we about to pitch an unhappy customer", "which deals are at risk from
-    support problems" and "what should sales know before the next call".
+    Accounts with an open deal AND an open support case. Leaves out pending and resolved cases, won,
+    lost and archived deals, leads not yet qualified, and companies archived in the CRM. Both systems must hold the company under
+    one domain: a company either keeps with no domain, or under another, is NOT here, and
+    HealthUnmatchedRecords lists the first kind. One row per account and currency, largest open
+    pipeline (the CRM's, not weighted) first, with the helpdesk's openCases, longestThread and
+    subjects: the same on each of an account's rows. E.g. "are we about to pitch an unhappy
+    customer?", "which open deals are at risk from support problems?"
   synonyms: [client, ticket, opportunity, churn]
   outputLabel: SellingIntoTroubleRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a, count(c) AS openCases, max(c.replyCount) AS longestThread, collect(c.subject) AS subjects
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, c ORDER BY c.id
+    WITH a, size(collect(c.id)) AS openCases, max(coalesce(c.replyCount, 0)) AS longestThread, collect(c.subject) AS subjects
     MATCH (o:Opportunity)
-    WHERE o.status = 'open'
+    WHERE o.status = 'open' AND coalesce(o.type, 'opportunity') = 'opportunity'
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o)
+    WITH a, openCases, longestThread, subjects, o ORDER BY o.title
     WITH a, openCases, longestThread, subjects, o.currency AS currency, sum(o.amount) AS openPipeline,
          collect(o.title) AS deals
     RETURN a.accountKey AS accountKey, a.name AS account, openCases, longestThread, subjects,
            openPipeline, currency, deals
-    ORDER BY openPipeline DESC
+    ORDER BY openPipeline DESC, accountKey, currency
 
 - name: HealthOwingAndWaiting
   description: >-
-    Accounts with unpaid invoices AND an open support case. Accounts with OPEN SUPPORT CASES AND
-    UNPAID INVOICES at the same time, most owed first — one row per account and currency, owed in
-    major units of `currency`. THE answer for "which accounts have open support cases and unpaid
-    invoices", "who owes us money and is waiting on support" and "who is not paying and also has a
-    problem open" — the accounts where a collections call and a support fix are the same
-    conversation.
+    Accounts with unpaid invoices AND an open support case. Leaves out pending and resolved cases,
+    and paid, draft and voided invoices. Both systems must hold the company under one domain: a
+    company either keeps with no domain, or under another, is NOT here, and HealthUnmatchedRecords
+    lists the first kind. One row per account and currency, most owed (billing's figure, not yet due
+    invoices too) first, with the helpdesk's openCases and subjects: the same on each of an
+    account's rows. E.g. "which accounts have open support cases and unpaid invoices?", "who owes us
+    money and is waiting on support?"
   synonyms: [client, customer, ticket]
   outputLabel: OwingAndWaitingRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a, count(c) AS openCases, collect(c.subject) AS subjects
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, c ORDER BY c.id
+    WITH a, size(collect(c.id)) AS openCases, collect(c.subject) AS subjects
     MATCH (i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
     MATCH (bc:BillingCustomer)
     MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_INVOICE]->(i)
-    WITH a, openCases, subjects, i.currency AS currency, count(i) AS unpaidInvoices,
+    WITH a, openCases, subjects, i.currency AS currency, size(collect(i.number)) AS unpaidInvoices,
          sum(i.amount - i.amountPaid) AS owed
     RETURN a.accountKey AS accountKey, a.name AS account, unpaidInvoices, owed, currency,
            openCases, subjects
-    ORDER BY owed DESC
+    ORDER BY owed DESC, accountKey, currency
 
 - name: HealthRevenueBehindCases
   description: >-
-    Recurring revenue from accounts with an open support case. Recurring revenue sitting behind open
-    support cases: every account with an active subscription and an open case, perPeriod (what it
-    pays per billing period, in major units of `currency`; one row per account and currency) and
-    nextRenewal, the earliest day one of its subscriptions starts its next paid period. THE answer for "how much recurring revenue is at risk from open support cases" and
-    "which unhappy customers renew soonest". Total it per currency, never across.
+    Recurring revenue from accounts with an open support case. Leaves out pending and resolved
+    cases, and subscriptions that are not active. Both systems must hold the company under one
+    domain: a company either keeps with no domain, or under another, is NOT here, and
+    HealthUnmatchedRecords lists the first kind. One row per account, currency and interval:
+    perPeriod is the price of one such period, never monthly and yearly added, nor two currencies.
+    nextRenewal is the earliest day a subscription starts its next paid period. highPriority counts
+    urgent OR high. E.g. "how much recurring revenue is at risk from open support cases?", "which
+    unhappy customers renew soonest?"
   synonyms: [client, ticket, churn]
   outputLabel: RevenueBehindCasesRow
   cypher: |
     MATCH (c:SupportCase)
     WHERE c.status = 'open'
-    WITH c, c.accountKey AS domain
-    MATCH (a:CustomerAccount {accountKey: domain})
-    WITH a, count(c) AS openCases,
+    MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
+    WITH a, size(collect(c.id)) AS openCases,
          sum(CASE WHEN c.priority IN ['urgent', 'high'] THEN 1 ELSE 0 END) AS highPriority,
-         max(c.replyCount) AS longestThread
+         max(coalesce(c.replyCount, 0)) AS longestThread
     MATCH (s:BillingSubscription)
     WHERE s.status = 'active'
     MATCH (bc:BillingCustomer)
     MATCH (a)-[:BILLED_AS]->(bc)-[:HAS_SUBSCRIPTION]->(s)
-    WITH a, openCases, highPriority, longestThread, s.currency AS currency, sum(s.amount) AS perPeriod,
+    OPTIONAL MATCH (s)-[:ON_PLAN]->(p:BillingPlan)
+    WITH a, openCases, highPriority, longestThread, s.currency AS currency, coalesce(s.interval, p.interval) AS interval, sum(s.amount) AS perPeriod,
          min(toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1}))) AS nextRenewal
     RETURN a.accountKey AS accountKey, a.name AS account, openCases, highPriority, longestThread,
-           perPeriod, currency, nextRenewal
-    ORDER BY perPeriod DESC
+           perPeriod, currency, interval, nextRenewal
+    ORDER BY perPeriod DESC, accountKey, currency, interval
 
+# A SET, THEN A NEGATION — the shape views/agents.yml uses for every absence. The whole CRM is
+# swept and the accounts it tracks are collected as ONE list of domains; the billing customers
+# are then swept and kept when their account is not in it.
 - name: HealthBilledButUnknownToCrm
   description: >-
-    Customers we BILL that the CRM has NO RECORD of. THE answer for "who are we billing that the CRM has no record of", "who are we billing that
-    sales has never heard of", "which paying customers are missing from the CRM" and "which
-    customers have no account owner". These are business customers in the billing system — nothing
-    to do with the user's own household bills.
+    Customers we BILL that the CRM has NO RECORD of under their domain. Leaves out billing customers
+    with no company website, which cannot be looked for (HealthUnmatchedRecords). A company the CRM
+    has archived is listed too, with crmRecord 'archived' where the others say 'none'. The join is the domain alone, so crmCompaniesOfThisName lists
+    the CRM's companies of EXACTLY billing's name, each with the website the CRM has or "no
+    website": where it is not empty the CRM may know the company after all, under another domain.
+    One row per billing customer. E.g. "who are we billing that the CRM has no record of?", "which
+    paying customers are missing from the CRM?"
   synonyms: [client]
   outputLabel: BilledButUnknownRow
-  # A SET, THEN A NEGATION — the shape views/agents.yml uses for every absence. The whole CRM is
-  # swept and the accounts it tracks are collected as ONE list of domains; the billing customers
-  # are then swept and kept when their account is not in it. It used to carry `collect(k)` — every
-  # CRM record, as nodes — into every billing row and then OPTIONAL MATCH TRACKED_AS per account,
-  # the form health.yml's header records as unreliable across a sweep. Projecting a property also
-  # keeps the CRM sweep a fetch of records rather than a count the CRM could answer at the source,
-  # which would sweep nothing for TRACKED_AS to ride.
   cypher: |
     MATCH (k:CrmAccount)
-    MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
-    WITH collect(DISTINCT ka.accountKey) AS tracked
+    OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
+    WITH collect({name: k.name, website: coalesce(k.website, 'no website'), archived: k.archived}) AS crm,
+         collect(DISTINCT CASE WHEN k.archived = false THEN ka.accountKey END) AS tracked,
+         collect(DISTINCT CASE WHEN k.archived = true THEN ka.accountKey END) AS putAway
     MATCH (bc:BillingCustomer)
     MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
     WHERE NOT a.accountKey IN tracked
-    RETURN a.accountKey AS accountKey, a.name AS account, bc.email AS billingEmail,
-           bc.customerSince AS billedSince
-    ORDER BY account
+    RETURN a.accountKey AS accountKey, a.name AS account, bc.name AS billedAs, bc.email AS billingEmail,
+           substring(bc.customerSince, 0, 10) AS billedSince,
+           CASE WHEN a.accountKey IN putAway THEN 'archived' ELSE 'none' END AS crmRecord,
+           [x IN crm WHERE x.name = bc.name | x.name + ' (' + x.website + CASE WHEN x.archived = true THEN ', archived' ELSE '' END + ')'] AS crmCompaniesOfThisName
+    ORDER BY accountKey, billedAs
 
 # ── One account ───────────────────────────────────────────────────────────────────────────
 #
 # The same facts for ONE account (its cases are HealthCasesForAccount, above), walking out from it.
-# Each reads one system, so an account a system
-# does not know is simply absent from that view's answer rather than nulling the others (embabel/me#1348).
-# The account must already be an account — keyed by some system's read (HealthKnownAccounts) — or
-# there is nothing to walk out from, and the answer is empty.
+# Each reads one system, and answers in words when that system has nothing under the domain, which is a
+# different answer from a company that is there and owes nothing.
 
 # RANKED BY CLOSENESS, NEVER ALPHABETICALLY. The exact account comes first, flagged exactName, then
 # the candidates nearest to what was asked. A candidate whose name contains the term differs from
 # it only by what was added around it, so its edit distance IS the difference in length, and that
-# is the order; those found by their domain alone come after. In alphabetical order a partial
-# search led with whichever near name sorted first, and a caller reading the first row took it.
+# is the order; those found by their domain alone come after.
 - name: HealthFindAccount
   description: >-
-    Find an account's domain from its company name, exactly. Turns a company NAME (or its domain)
-    into its account: the accountKey (domain) and name of every account named exactly `name`.
-    Exact by default because near-named companies are different accounts — 'Acme', 'Acme AB' and
-    'Acme Group' each have their own domain. Set partial to true to list every account whose name
-    or domain contains `name`, ignoring case: the exact match comes FIRST, with exactName true,
-    then the closest names, nearest first (fewest characters added), never alphabetically. When an
-    exact record exists, answer for it alone; a near name is a different company, reported in a
-    separate sentence, never in its figures. Reads the accounts the world already holds; asks no
-    system, so a company no system has been read for is not found.
+    Find an account's domain from its company name, exactly. Leaves out companies no system has been
+    read for yet (run HealthKnownAccounts first), and a company by any name but its account's: the
+    CRM's when it has one, else billing's or the helpdesk's. By default the accounts named exactly
+    `name`, or with that domain; several can share a name. None: one row whose match says so, with
+    up to five near names in otherAccounts, each a DIFFERENT company. partial true lists every
+    account whose name or domain contains it, nearest first, exactName marking the one asked for.
+    E.g. "what is Acme AB's domain?", "which accounts are called something like acme?" (partial
+    true).
   finder: true
   synonyms: [client, customer]
+  outputLabel: FoundAccountRow
   params:
     name:
       type: string
       required: true
-      description: "The company's name, exactly as the account holds it ('Acme AB'), or its domain ('acme.com'). A name differing by a legal suffix, prefix or code is a different company: never report a near-named account's figures, risk or reasons as this one's, or add them to its own. When an exact record exists (exactName true, the first row), answer for it alone. No account with the exact name is the answer."
+      description: "The company's name, exactly as the account holds it ('Acme AB'), or its domain ('acme.com'). A name differing by a legal suffix, prefix or code is a DIFFERENT company: never report its figures, risk or reasons as this one's, or add them."
     partial:
       type: boolean
       default: false
       description: "false (the default): exact name or domain only. true: every account whose name or domain contains it, ignoring case: candidates, the exact one first, each a DIFFERENT company unless exactName is true."
-  outputLabel: FoundAccountRow
   cypher: |
     MATCH (a:CustomerAccount)
-    WHERE ($partial AND (toLower(a.name) CONTAINS toLower($name) OR a.accountKey CONTAINS toLower($name)))
-       OR (NOT $partial AND (a.name = $name OR a.accountKey = $name))
-    RETURN a.accountKey AS accountKey, a.name AS account, a.website AS website,
-           a.relationship AS relationship, a.name = $name OR a.accountKey = $name AS exactName
+    WHERE toLower(a.name) CONTAINS toLower($name) OR a.accountKey CONTAINS toLower($name)
+    WITH a ORDER BY abs(size(coalesce(a.name, a.accountKey)) - size($name)), a.accountKey
+    WITH collect({key: a.accountKey, name: a.name, website: a.website, relationship: a.relationship,
+                  exact: coalesce(a.name = $name, false) OR a.accountKey = $name}) AS near
+    WITH near, [x IN near WHERE x.exact] AS exact
+    UNWIND CASE WHEN $partial AND size(near) > 0 THEN near WHEN size(exact) > 0 THEN exact ELSE [null] END AS x
+    RETURN CASE WHEN x IS NULL THEN 'NO ACCOUNT HAS THIS EXACT NAME' WHEN x.exact THEN 'exact' ELSE 'a different company' END AS match,
+           x.key AS accountKey, x.name AS account, x.website AS website, x.relationship AS relationship,
+           coalesce(x.exact, false) AS exactName,
+           CASE WHEN size(exact) = 0 AND NOT $partial THEN [y IN near | coalesce(y.name, '') + ' (' + y.key + ')'][0..5] ELSE [] END AS otherAccounts
     ORDER BY exactName DESC,
              CASE WHEN toLower(coalesce(account, '')) CONTAINS toLower($name) THEN 0 ELSE 1 END,
              abs(size(coalesce(account, '')) - size($name)),
@@ -532,64 +678,110 @@
 
 - name: HealthReceivablesForAccount
   description: >-
-    One account's unpaid invoices, asked of billing for it alone. ONE account's unpaid invoices
-    (payment not succeeded, which includes invoices not yet due), soonest due first: number,
-    paymentStatus, owed (amount less amountPaid, in major units of `currency`), issuedOn, dueOn and
-    a link. Total owed per currency, never across. Asks billing about this domain alone.
-    `accountKey` is the domain, exactly ('acme.com').
+    One account's unpaid invoices, asked of billing for it alone. Leaves out paid, draft and voided
+    invoices, and any customer billing keeps under another domain or none. Soonest due first, one
+    with no due date last: number, paymentStatus (failed, or pending: not yet due ones too), owed
+    (amount less what was paid), issuedOn, dueOn and a link. Total per currency, never across.
+    Nothing owed, not a billing customer and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first.
+    E.g. "what does <customer> owe us?"
   synonyms: [client, customer]
+  outputLabel: AccountReceivableRow
   params:
     accountKey:
       type: string
       required: true
-      description: "The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com')."
-  outputLabel: AccountReceivableRow
+      description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    MATCH (a:CustomerAccount {accountKey: $accountKey})-[:BILLED_AS]->(bc:BillingCustomer)-[:HAS_INVOICE]->(i:BillingInvoice)
-    WHERE i.paymentStatus <> 'succeeded'
-    RETURN a.accountKey AS accountKey, a.name AS account, i.number AS invoice,
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
+    OPTIONAL MATCH (a)-[:BILLED_AS]->(bc:BillingCustomer)
+    OPTIONAL MATCH (bc)-[:HAS_INVOICE]->(i:BillingInvoice)
+    WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
+    WITH shaped, a, collect(DISTINCT bc.name) AS customers, collect(i {.number, .paymentStatus, .amount, .amountPaid, .currency, .issuedOn, .dueOn, .sourceUrl}) AS unpaid
+    UNWIND CASE WHEN size(unpaid) = 0 THEN [null] ELSE unpaid END AS i
+    RETURN $accountKey AS accountKey, a.name AS account,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN i IS NULL THEN 'nothing owed' ELSE 'owed' END AS answer,
+           i.number AS invoice,
            i.paymentStatus AS paymentStatus, i.amount - i.amountPaid AS owed, i.currency AS currency,
-           i.issuedOn AS issuedOn, i.dueOn AS dueOn, i.sourceUrl AS invoiceUrl
-    ORDER BY dueOn
+           i.issuedOn AS issuedOn, i.dueOn AS dueOn, i.sourceUrl AS invoiceUrl, customers AS billedAs
+    ORDER BY coalesce(dueOn, '9999'), invoice
 
 - name: HealthPipelineForAccount
   description: >-
-    One account's deals, asked of the CRM for it alone. ONE account's deals in the CRM, open, won
-    and lost: title, status, stage, amount (unweighted, in major units of `currency`), probability
-    (0 to 1) and closeOn (expected close while open, the decision date once won or lost). Open
-    first. Asks the CRM about this domain alone. `accountKey` is the domain, exactly ('acme.com').
+    One account's deals, asked of the CRM for it alone. Leaves out leads not yet qualified, and
+    companies the CRM has archived or keeps under another domain or none. Every status: open first,
+    then won, lost and archived (put away without being lost). title, status, stage, amount (not
+    weighted, in `currency`), probability (0 to 1) and closeOn (expected close while open, the
+    decision date once won or lost). No deal, no CRM record and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first. E.g. "what are we trying to sell <customer>?", "what have we won from
+    <customer>?"
   synonyms: [client, customer, opportunity]
+  outputLabel: AccountDealRow
   params:
     accountKey:
       type: string
       required: true
-      description: "The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com')."
-  outputLabel: AccountDealRow
+      description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    MATCH (a:CustomerAccount {accountKey: $accountKey})-[:TRACKED_AS]->(k:CrmAccount)-[:HAS_OPPORTUNITY]->(o:Opportunity)
-    RETURN a.accountKey AS accountKey, a.name AS account, o.title AS deal, o.status AS status,
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
+    OPTIONAL MATCH (a)-[:TRACKED_AS]->(k:CrmAccount)
+    WHERE k.archived = false
+    OPTIONAL MATCH (k)-[:HAS_OPPORTUNITY]->(o:Opportunity)
+    WHERE coalesce(o.type, 'opportunity') = 'opportunity'
+    WITH shaped, a, collect(DISTINCT k.name) AS companies, collect(o {.title, .status, .stage, .amount, .currency, .probability, .closeOn, .sourceUrl}) AS deals
+    UNWIND CASE WHEN size(deals) = 0 THEN [null] ELSE deals END AS o
+    RETURN $accountKey AS accountKey, a.name AS account,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(companies) = 0 THEN 'NO CRM RECORD UNDER THIS DOMAIN' WHEN o IS NULL THEN 'no deals' ELSE 'deals' END AS answer,
+           o.title AS deal, o.status AS status,
            o.stage AS stage, o.amount AS amount, o.currency AS currency, o.probability AS probability,
-           o.closeOn AS closeOn, o.sourceUrl AS dealUrl
-    ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'won' THEN 1 ELSE 2 END, closeOn
+           o.closeOn AS closeOn, o.sourceUrl AS dealUrl, companies AS crmCompanies
+    ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'won' THEN 1 WHEN 'lost' THEN 2 ELSE 3 END, coalesce(closeOn, '9999'), deal
 
 - name: HealthRecurringForAccount
   description: >-
-    One account's active subscriptions, asked of billing for it alone. ONE account's active
-    subscriptions: product, amount per interval (in major units of `currency`), interval, startedOn,
-    periodEndsOn (the last day of the current paid period) and renewsOn (the day the next one starts:
-    the renewal). Sum per currency and interval, never across. Asks billing
-    about this domain alone. `accountKey` is the domain, exactly ('acme.com').
+    One account's active subscriptions, asked of billing for it alone. Leaves out ended, cancelled
+    and not yet started ones, and any customer billing keeps under another domain or none. product,
+    amount per interval (in `currency`), interval, startedOn, periodEndsOn (the last day of the
+    current paid period) and renewsOn (the day the next one starts). Add only within one currency
+    and interval. No active subscription, not a billing customer and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first. E.g. "what does <customer> pay us, and when does it renew?"
   synonyms: [client, customer]
+  outputLabel: AccountSubscriptionRow
   params:
     accountKey:
       type: string
       required: true
-      description: "The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com')."
-  outputLabel: AccountSubscriptionRow
+      description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    MATCH (a:CustomerAccount {accountKey: $accountKey})-[:BILLED_AS]->(bc:BillingCustomer)-[:HAS_SUBSCRIPTION]->(s:BillingSubscription)
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
+    OPTIONAL MATCH (a)-[:BILLED_AS]->(bc:BillingCustomer)
+    OPTIONAL MATCH (bc)-[:HAS_SUBSCRIPTION]->(s:BillingSubscription)
     WHERE s.status = 'active'
-    RETURN a.accountKey AS accountKey, a.name AS account, s.product AS product, s.amount AS amount,
+    OPTIONAL MATCH (s)-[:ON_PLAN]->(p:BillingPlan)
+    WITH shaped, a, collect(DISTINCT bc.name) AS customers, collect(CASE WHEN s IS NOT NULL THEN {product: s.product, amount: s.amount, currency: s.currency,
+         interval: coalesce(s.interval, p.interval), startedOn: s.startedOn, periodEndsOn: s.periodEndsOn} END) AS active
+    UNWIND CASE WHEN size(active) = 0 THEN [null] ELSE active END AS s
+    RETURN $accountKey AS accountKey, a.name AS account,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN s IS NULL THEN 'no active subscription' ELSE 'active' END AS answer,
+           s.product AS product, s.amount AS amount,
            s.currency AS currency, s.interval AS interval, s.startedOn AS startedOn,
-           s.periodEndsOn AS periodEndsOn, toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1})) AS renewsOn
-    ORDER BY renewsOn
+           s.periodEndsOn AS periodEndsOn, toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1})) AS renewsOn, customers AS billedAs
+    ORDER BY renewsOn, product
