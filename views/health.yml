@@ -63,6 +63,7 @@
   outputLabel: KnownAccountsRow
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect({system: 'crm', name: k.name, key: ka.accountKey}) AS crm
     MATCH (b:BillingCustomer)
@@ -106,6 +107,7 @@
       description: "Only accounts this system has no record of: crm, billing or helpdesk (no case in any status). Empty = every account."
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect({system: 'crm', name: k.name, key: ka.accountKey}) AS crm
     MATCH (b:BillingCustomer)
@@ -140,6 +142,7 @@
   outputLabel: UnmatchedRecordRow
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect({system: 'CRM', record: k.name, name: k.name, key: ka.accountKey, url: k.sourceUrl,
                   why: CASE WHEN k.website IS NULL THEN 'no website' ELSE 'its website is not a company domain: ' + k.website END}) AS crm
@@ -372,12 +375,12 @@
 - name: HealthPipelineByAccount
   description: >-
     Each account's deals: open pipeline per currency, and how many won, lost or archived. Leaves out
-    leads not yet qualified, and companies archived in the CRM. An account not listed has no deal.
+    leads not yet qualified; a company archived in the CRM is no account. An account not listed has no deal.
     The CRM's figures, one row per account and currency: never add two. openPipeline is the sum of
     OPEN deals' amounts, not weighted by probability; nextClose the earliest expected close.
     archivedDeals were put away without being lost. crmRecords above 1: the CRM keeps the domain as
     several companies, added here. Deals that belong to no account are rows too, with accountKey
-    empty and noAccountBecause saying why. E.g. "how much open pipeline do we have with each
+    empty and noAccountBecause saying why; a deal on a company archived in the CRM is one of them. E.g. "how much open pipeline do we have with each
     account?", "what are we trying to sell <customer>?"
   synonyms: [client, opportunity]
   outputLabel: AccountPipelineRow
@@ -385,6 +388,7 @@
     MATCH (o:Opportunity)
     WHERE coalesce(o.type, 'opportunity') = 'opportunity'
     OPTIONAL MATCH (k:CrmAccount)-[:HAS_OPPORTUNITY]->(o)
+    WHERE k.archived = false
     OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH a, CASE WHEN a IS NULL THEN coalesce(k.name, '') END AS unmatched, CASE WHEN a IS NULL THEN k.website END AS website,
          o.currency AS currency, k, o ORDER BY o.title
@@ -413,6 +417,7 @@
   outputLabel: AccountCrmRecordRow
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
     RETURN a.accountKey AS accountKey, a.name AS account, k.name AS crmName, k.website AS website,
            k.sourceUrl AS crmUrl,
@@ -425,7 +430,8 @@
 - name: HealthCompanyNotesForOpenCases
   description: >-
     CRM notes on the company, for accounts with an open case. Leaves out accounts with no open case;
-    notes on its deals and its people (two other views have those); and system messages. An account
+    notes on its deals and its people (two other views have those); companies archived in the CRM;
+    and system messages. An account
     with an open case that is not listed has no such note, or no CRM record under its domain. One
     row per note on the company's own CRM record: its text, and the day it was written. E.g. "does
     the CRM know about this customer's problem?", with the two beside it.
@@ -437,6 +443,7 @@
     MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
     WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_NOTE]->(n:AccountNote)
     WHERE n.writtenBy = 'person'
     RETURN a.accountKey AS accountKey, 'the company' AS writtenOn, k.name AS subject,
@@ -446,7 +453,8 @@
 - name: HealthDealNotesForOpenCases
   description: >-
     CRM notes on the deals, for accounts with an open case. Leaves out accounts with no open case;
-    notes on the company and its people (two other views have those); and system messages. An
+    notes on the company and its people (two other views have those); companies archived in the CRM;
+    and system messages. An
     account with an open case that is not listed has no such note, or no CRM record under its
     domain. One row per note on a deal, won and lost ones too: its text, the day, and the deal. E.g.
     "does the CRM know about this customer's problem?", with the two beside it.
@@ -458,6 +466,7 @@
     MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
     WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (n:AccountNote)
     WHERE n.writtenBy = 'person'
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o:Opportunity)-[:HAS_NOTE]->(n)
@@ -468,7 +477,8 @@
 - name: HealthContactNotesForOpenCases
   description: >-
     CRM notes on the people, for accounts with an open case. Leaves out accounts with no open case;
-    notes on the company and its deals (two other views have those); and system messages. An account
+    notes on the company and its deals (two other views have those); companies archived in the CRM and
+    archived people; and system messages. An account
     with an open case that is not listed has no such note, or no CRM record under its domain. One
     row per note on a person the CRM files under the company: its text, the day, and who. E.g. "does
     the CRM know about this customer's problem?", with the two beside it.
@@ -480,8 +490,9 @@
     MATCH (a:CustomerAccount)-[:HAS_CASE]->(c)
     WITH DISTINCT a
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_ACCOUNT_CONTACT]->(p:AccountContact)-[:HAS_NOTE]->(n:AccountNote)
-    WHERE n.writtenBy = 'person'
+    WHERE n.writtenBy = 'person' AND p.archived = false
     RETURN a.accountKey AS accountKey, 'a contact' AS writtenOn, p.name AS subject,
            n.writtenOn AS date, n.body AS body
     ORDER BY date DESC, accountKey, subject, body
@@ -494,7 +505,7 @@
 - name: HealthSellingIntoTrouble
   description: >-
     Accounts with an open deal AND an open support case. Leaves out pending and resolved cases, won,
-    lost and archived deals, and leads not yet qualified. Both systems must hold the company under
+    lost and archived deals, leads not yet qualified, and companies archived in the CRM. Both systems must hold the company under
     one domain: a company either keeps with no domain, or under another, is NOT here, and
     HealthUnmatchedRecords lists the first kind. One row per account and currency, largest open
     pipeline (the CRM's, not weighted) first, with the helpdesk's openCases, longestThread and
@@ -511,6 +522,7 @@
     MATCH (o:Opportunity)
     WHERE o.status = 'open' AND coalesce(o.type, 'opportunity') = 'opportunity'
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o)
     WITH a, openCases, longestThread, subjects, o ORDER BY o.title
     WITH a, openCases, longestThread, subjects, o.currency AS currency, sum(o.amount) AS openPipeline,
@@ -583,7 +595,7 @@
   description: >-
     Customers we BILL that the CRM has NO RECORD of under their domain. Leaves out billing customers
     with no company website, which cannot be looked for (HealthUnmatchedRecords). A company the CRM
-    has archived counts as unknown. The join is the domain alone, so crmCompaniesOfThisName lists
+    has archived is listed too, with crmRecord 'archived' where the others say 'none'. The join is the domain alone, so crmCompaniesOfThisName lists
     the CRM's companies of EXACTLY billing's name, each with the website the CRM has or "no
     website": where it is not empty the CRM may know the company after all, under another domain.
     One row per billing customer. E.g. "who are we billing that the CRM has no record of?", "which
@@ -593,13 +605,16 @@
   cypher: |
     MATCH (k:CrmAccount)
     OPTIONAL MATCH (ka:CustomerAccount)-[:TRACKED_AS]->(k)
-    WITH collect({name: k.name, website: coalesce(k.website, 'no website')}) AS crm, collect(DISTINCT ka.accountKey) AS tracked
+    WITH collect({name: k.name, website: coalesce(k.website, 'no website'), archived: k.archived}) AS crm,
+         collect(DISTINCT CASE WHEN k.archived = false THEN ka.accountKey END) AS tracked,
+         collect(DISTINCT CASE WHEN k.archived = true THEN ka.accountKey END) AS putAway
     MATCH (bc:BillingCustomer)
     MATCH (a:CustomerAccount)-[:BILLED_AS]->(bc)
     WHERE NOT a.accountKey IN tracked
     RETURN a.accountKey AS accountKey, a.name AS account, bc.name AS billedAs, bc.email AS billingEmail,
            substring(bc.customerSince, 0, 10) AS billedSince,
-           [x IN crm WHERE x.name = bc.name | x.name + ' (' + x.website + ')'] AS crmCompaniesOfThisName
+           CASE WHEN a.accountKey IN putAway THEN 'archived' ELSE 'none' END AS crmRecord,
+           [x IN crm WHERE x.name = bc.name | x.name + ' (' + x.website + CASE WHEN x.archived = true THEN ', archived' ELSE '' END + ')'] AS crmCompaniesOfThisName
     ORDER BY accountKey, billedAs
 
 # ── One account ───────────────────────────────────────────────────────────────────────────
@@ -700,6 +715,7 @@
   cypher: |
     OPTIONAL MATCH (a:CustomerAccount {accountKey: $accountKey})
     OPTIONAL MATCH (a)-[:TRACKED_AS]->(k:CrmAccount)
+    WHERE k.archived = false
     OPTIONAL MATCH (k)-[:HAS_OPPORTUNITY]->(o:Opportunity)
     WHERE coalesce(o.type, 'opportunity') = 'opportunity'
     WITH a, collect(DISTINCT k.name) AS companies, collect(o {.title, .status, .stage, .amount, .currency, .probability, .closeOn, .sourceUrl}) AS deals

@@ -62,6 +62,7 @@ def by(rows, f):
 
 crm_key = lambda cid: key(COMPANY[cid]["website"]) if cid in COMPANY and COMPANY[cid]["active"] else None
 bill_key = lambda r: key(CUSTOMER[r["customer"]]["website"])
+PUT_AWAY = {key(c["website"]) for c in T["crm"]["companies"] if not c["active"]} - {None}
 CRM_OF = by([c for c in LISTED if key(c["website"])], lambda c: key(c["website"]))
 BILL_OF = by([c for c in CUSTOMER.values() if key(c["website"])], lambda c: key(c["website"]))
 CASES_OF = by([c for c in CASES if key(c["domain"])], lambda c: key(c["domain"]))
@@ -206,7 +207,8 @@ revenue = lambda: [{"accountKey": k, "account": named(k), "openCases": len(OPEN_
 
 def unknown():
     return [{"accountKey": key(c["website"]), "account": named(key(c["website"])), "billedAs": c["name"], "billingEmail": c["email"], "billedSince": c["since"][:10],
-             "crmCompaniesOfThisName": sorted(f"{x['name']} ({x['website'] or 'no website'})" for x in LISTED if x["name"] == c["name"])}
+             "crmRecord": "archived" if key(c["website"]) in PUT_AWAY else "none",
+             "crmCompaniesOfThisName": sorted(f"{x['name']} ({x['website'] or 'no website'}{'' if x['active'] else ', archived'})" for x in T["crm"]["companies"] if x["name"] == c["name"])}
             for c in CUSTOMER.values() if key(c["website"]) and key(c["website"]) not in CRM_OF]
 
 
@@ -334,10 +336,11 @@ NO_CASE_KEY = ("cases with no account", sum(not key(c["domain"]) for c in CASES)
 NO_BILL_KEY = ("billing customers with no account", sum(not key(c["website"]) for c in CUSTOMER.values()), r"no account|no domain|no company website|or none")
 NO_CRM_KEY = ("CRM companies with no account", sum(not key(c["website"]) for c in LISTED), r"no account|no domain|no website|or none|under its domain|under their domain")
 LEADS = ("leads not yet qualified", sum(not d["qualified"] for d in T["crm"]["deals"]), r"not yet qualified|unqualified")
-GONE = ("companies archived in the CRM", sum(not c["active"] for c in T["crm"]["companies"]), r"archived")
+GONE = ("companies archived in the CRM", sum(not c["active"] for c in T["crm"]["companies"]), r"archived in the CRM|the CRM has archived")
 PAID = ("paid invoices", len(INVOICES) - len(UNPAID), r"paid")
 DRAFT = ("invoices that are not bills: drafts, voided", T["billing"].get("otherInvoices", "-"), r"draft")
 TWO = [NO_CASE_KEY, NOT_OPEN]
+AWAY = lambda what, said: (f"{what} the CRM has archived", T["crm"].get("archived", {}).get({"people": "people", "follow-ups": "followUps", "meetings": "meetings"}[what], "-"), said)
 LOGGED = ("entries the CRM logged itself", T["crm"].get("logged", "-"), r"system|logged")
 CUR = ("more than one currency", len({i["currency"] for i in INVOICES}), r"currenc")
 IVS = ("more than one billing interval", len({s["interval"] for s in SUBS}), r"interval|month")
@@ -356,10 +359,10 @@ VIEWS = {
     "HealthRecurringByAccount": (recurring, [{}], [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
     "HealthPipelineByAccount": (pipeline, [{}], [LEADS, NO_CRM_KEY, GONE, CUR], lambda r: -r["openPipeline"]),
     "HealthCrmRecordByAccount": (crm_records, [{}], [NO_CRM_KEY, GONE], None),
-    "HealthCompanyNotesForOpenCases": (lambda: notes("the company"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
-    "HealthDealNotesForOpenCases": (lambda: notes("a deal"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
-    "HealthContactNotesForOpenCases": (lambda: notes("a contact"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
-    "HealthSellingIntoTrouble": (selling, [{}], TWO + [LEADS, NO_CRM_KEY, CUR], lambda r: -r["openPipeline"]),
+    "HealthCompanyNotesForOpenCases": (lambda: notes("the company"), [{}], [NO_CRM_KEY, GONE, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthDealNotesForOpenCases": (lambda: notes("a deal"), [{}], [NO_CRM_KEY, GONE, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthContactNotesForOpenCases": (lambda: notes("a contact"), [{}], [NO_CRM_KEY, GONE, LOGGED, AWAY("people", r"archived people"), ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthSellingIntoTrouble": (selling, [{}], TWO + [GONE, LEADS, NO_CRM_KEY, CUR], lambda r: -r["openPipeline"]),
     "HealthOwingAndWaiting": (owing, [{}], TWO + [PAID, DRAFT, NO_BILL_KEY, CUR], lambda r: -r["owed"]),
     "HealthRevenueBehindCases": (revenue, [{}], TWO + [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
     "HealthBilledButUnknownToCrm": (unknown, [{}], [NO_BILL_KEY, GONE, NO_CRM_KEY], None),
@@ -372,13 +375,13 @@ VIEWS = {
     "HealthSharedIssuesForAccount": (shared_for, [{"accountKey": k} for k in KEYS], TWO, lambda r: -r["shared"]),
     "HealthPossiblyWithheld": (withheld, [{}], [NOT_OPEN, PAID, DRAFT, NO_CASE_KEY, ("unpaid invoices with no due date", sum(not i["due"] for i in UNPAID), r"no due date")], lambda r: -r["owed"]),
     "HealthCaseTriage": (triage, [{}], TWO + [("open cases past the limit", max(0, len(OPEN) - 150), r"150"), ("open cases the customer wrote nothing on", sum(not c.get("said") for c in OPEN) if os.environ.get("THREADS") else "-", r"written nothing")], None),
-    "HealthCrmAwareness": (awareness, [{}], TWO + [NO_CRM_KEY, LOGGED, ("accounts past the limit", max(0, len(OPEN_OF) - 150), r"150")], None),
+    "HealthCrmAwareness": (awareness, [{}], TWO + [NO_CRM_KEY, GONE, LOGGED, AWAY("people", r"archived people"), ("accounts past the limit", max(0, len(OPEN_OF) - 150), r"150")], None),
     "HealthWhatThisEmailRaises": (None, [], [NOT_OPEN, PAID, DRAFT, CUR, ("senders no account is found for", "-", r"could not be matched")], None),
     "HealthLinkIssuesToCases": (None, [], [NOT_OPEN], None),
-    "StewardUnacknowledgedRisk": (steward, [{}], [("at-risk accounts followed up", len(set(RISK) & BUSY), r"ANY follow-up"), NO_CRM_KEY], None),
-    "StewardRenewalsWithoutCall": (no_call, [{}], [("meetings with a person only", "-", r"only with a person"), ("at-risk renewals later than 60 days", sum((r["renewsOn"] or "") > plus(TODAY.isoformat(), 60) for r in RISK.values()), r"later than 60")], lambda r: r["renewsOn"]),
-    "ChaserUnchasedOverdue": (unchased, [{}], [NO_BILL_KEY, PAID, DRAFT, CUR, ("unpaid invoices with no due date", sum(not i["due"] for i in UNPAID), r"no due date")], lambda r: -r["owed"]),
-    "ChaserWonWithoutSubscription": (won_unbilled, [{}], [NO_CRM_KEY, ("open, lost and archived deals", sum(d["status"] != "won" for d in DEALS), r"open, lost and archived")], lambda r: -r["wonValue"]),
+    "StewardUnacknowledgedRisk": (steward, [{}], [GONE, ("at-risk accounts followed up", len(set(RISK) & BUSY), r"ANY follow-up"), NO_CRM_KEY, AWAY("follow-ups", r"done|archived follow")], None),
+    "StewardRenewalsWithoutCall": (no_call, [{}], [GONE, ("meetings with a person only", "-", r"only with a person"), AWAY("meetings", r"archived meeting|called off"), ("at-risk renewals later than 60 days", sum((r["renewsOn"] or "") > plus(TODAY.isoformat(), 60) for r in RISK.values()), r"later than 60")], lambda r: r["renewsOn"]),
+    "ChaserUnchasedOverdue": (unchased, [{}], [GONE, NO_BILL_KEY, PAID, DRAFT, CUR, ("unpaid invoices with no due date", sum(not i["due"] for i in UNPAID), r"no due date"), AWAY("follow-ups", r"done|archived follow")], lambda r: -r["owed"]),
+    "ChaserWonWithoutSubscription": (won_unbilled, [{}], [NO_CRM_KEY, GONE, ("open, lost and archived deals", sum(d["status"] != "won" for d in DEALS), r"open, lost and archived")], lambda r: -r["wonValue"]),
     "ChaserFailedPayments": (failed, [{}], [NO_BILL_KEY, DRAFT, CUR, ("unpaid, not yet tried", sum(i["pay"] == "pending" for i in UNPAID), r"not yet tried|pending")], None),
 }
 SPECS = {v["name"]: v for f in sorted(os.listdir(os.path.join(REALM, "views"))) for v in yaml.safe_load(open(os.path.join(REALM, "views", f)))}

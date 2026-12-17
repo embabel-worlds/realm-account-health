@@ -41,7 +41,7 @@ const found = await gateway.kg.query({
     MATCH (b:OdooBook {scope:'all'})-[:HAS_PARTNER]->(k:OdooCustomer)
     WITH k, split(split(toString(k.website), '//')[-1], '/')[0] AS host
     WITH k, CASE WHEN host STARTS WITH 'www.' THEN substring(host, 4) ELSE host END AS domain
-    WHERE domain = $domain
+    WHERE domain = $domain AND k.archived = false
     RETURN k.id AS id, k.name AS name
     LIMIT 1
   `,

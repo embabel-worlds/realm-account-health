@@ -39,10 +39,13 @@ def crm():
     # What a person wrote is a note; what the CRM logged itself is counted, so a view must say it leaves it out.
     notes = [{"model": n["model"], "on": n["res_id"], "body": n["body"], "day": n["date"][:10]}
              for n in rows("mail.message", ["model", "res_id", "body", "date"], False, [["model", "in", ["res.partner", "crm.lead"]], ["message_type", "in", ["comment", "email"]]])]
-    logged = ask(f"{os.environ['ODOO'].rstrip('/')}/json/2/mail.message/search_count", {"Authorization": "Bearer " + os.environ["ODOO_KEY"]},
-                 {"domain": [["model", "in", ["res.partner", "crm.lead"]], ["message_type", "not in", ["comment", "email"]]]})
+    count = lambda model, domain: ask(f"{os.environ['ODOO'].rstrip('/')}/json/2/{model}/search_count", {"Authorization": "Bearer " + os.environ["ODOO_KEY"]}, {"domain": domain})
+    logged = count("mail.message", [["model", "in", ["res.partner", "crm.lead"]], ["message_type", "not in", ["comment", "email"]]])
     return {"companies": companies, "people": {str(p["id"]): {"name": p["name"], "company": one(p["parent_id"])} for p in partners.values() if not p["is_company"] and p["active"]},
             "deals": deals, "notes": notes, "logged": logged,
+            # Put away by the CRM, and still on record: counted, so a view must say it leaves them out.
+            "archived": {"people": sum(not p["is_company"] and not p["active"] for p in partners.values()),
+                         "followUps": count("mail.activity", [["active", "=", False]]), "meetings": count("calendar.event", [["active", "=", False]])},
             "followUps": [a["res_id"] for a in rows("mail.activity", ["res_model", "res_id"], False) if a["res_model"] == "res.partner"],
             "meetings": [{"start": m["start"][:10], "with": m["partner_ids"]} for m in rows("calendar.event", ["start", "partner_ids"], False)]}
 

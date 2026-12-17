@@ -19,8 +19,8 @@
 - name: StewardUnacknowledgedRisk
   description: >-
     At-risk accounts with no follow-up scheduled in the CRM. Leaves out at-risk accounts with ANY
-    follow-up on the company's own CRM record, overdue ones too. A follow-up on a deal or a person
-    there does not count, so such an account is still here. One row per account, with every reason
+    follow-up on the company's own CRM record, overdue ones too. A follow-up already done, on a deal
+    or a person there, or on a company archived in the CRM, does not count, so such an account is still here. One row per account, with every reason
     it is at risk as HealthAtRiskAccounts gives them (counts, dates and flags, no amounts). An
     at-risk account with no CRM record under its domain is always here: it cannot be followed up
     where it is not. E.g. "which at-risk accounts has nobody acknowledged?" The violations of
@@ -31,7 +31,9 @@
   synonyms: [client, customer, churn]
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
+    WHERE f.archived = false
     MATCH (fa:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT fa.accountKey) AS acknowledged
     MATCH (a:AtRiskAccount)
@@ -47,8 +49,8 @@
   description: >-
     At-risk renewals within 60 days with no call booked. Leaves out accounts whose renewal is not a
     risk (no open support case), renewals later than 60 days, and accounts with ANY meeting still to
-    come with the company, even one after the renewal. A meeting booked only with a person at the
-    company is not seen, so that account is still here. One row per account, with its earliest
+    come with the company, even one after the renewal. A meeting called off (archived), or with a
+    company archived in the CRM, does not count, and one booked only with a person at the company is not seen, so that account is still here. One row per account, with its earliest
     renewal. E.g. "which risky renewals have no call booked?" The violations of Steward's second
     duty.
   # The renewal is the one at-risk carries: a renewal inside the rule's window while a case is
@@ -58,8 +60,9 @@
   synonyms: [client, customer, churn]
   cypher: |
     MATCH (m:Meeting)
-    WHERE m.startsOn >= toString(date())
+    WHERE m.archived = false AND m.startsOn >= toString(date())
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (m)-[:MEETING_WITH]->(k)
     MATCH (ma:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT ma.accountKey) AS booked
@@ -74,7 +77,8 @@
   description: >-
     Invoices over 14 days overdue that nobody is chasing. Leaves out invoices less overdue, with no
     due date, paid, draft or voided; and every invoice of an account with ANY follow-up on the
-    company's own CRM record. A follow-up on a deal or a person does not count. One row per invoice,
+    company's own CRM record. A follow-up already done, on a deal or a person, or on a company archived
+    in the CRM, does not count. One row per invoice,
     by amount owed whatever the currency; owed and dueOn are billing's. A customer that belongs to
     no account is here too, with accountKey empty and noAccountBecause saying why: whether anybody
     is chasing it cannot be known. E.g. "which overdue invoices is nobody chasing?" The violations
@@ -85,7 +89,9 @@
   synonyms: [client, customer]
   cypher: |
     MATCH (k:CrmAccount)
+    WHERE k.archived = false
     MATCH (f:FollowUp)-[:FOLLOW_UP_ON]->(k)
+    WHERE f.archived = false
     MATCH (fa:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH collect(DISTINCT fa.accountKey) AS chased
     MATCH (i:BillingInvoice)
@@ -107,7 +113,7 @@
     currency, with the CRM's won deals by name and wonValue, their amounts added. inBilling false:
     billing has no customer under this domain, which may be the same company kept under another. Won
     deals that belong to no account are here too, with accountKey empty and noAccountBecause saying
-    why: billing cannot be asked about them. E.g. "which won deals are not billing?" The violations
+    why (a deal on a company archived in the CRM is one of them): billing cannot be asked about them. E.g. "which won deals are not billing?" The violations
     of Chaser's second duty.
   synonyms: [client, customer, opportunity]
   cypher: |
@@ -122,6 +128,7 @@
     MATCH (o:Opportunity)
     WHERE o.status = 'won'
     OPTIONAL MATCH (k:CrmAccount)-[:HAS_OPPORTUNITY]->(o)
+    WHERE k.archived = false
     OPTIONAL MATCH (a:CustomerAccount)-[:TRACKED_AS]->(k)
     WITH billing, customers, o, k, a WHERE a IS NULL OR NOT a.accountKey IN billing
     WITH customers, a, CASE WHEN a IS NULL THEN coalesce(k.name, '') END AS unmatched, CASE WHEN a IS NULL THEN k.website END AS website, o ORDER BY o.title
