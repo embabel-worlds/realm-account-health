@@ -51,7 +51,13 @@ def invoke(name, args=None):
     s = short(v, len(v.get("data") or []))
     if s: raise SystemExit("view %s %s: %s" % (name, args or "", s))
     return v
-def view(name, args=None): return invoke(name, args).get("data") or []
+# These checks are about accounts that have something. A record no account could be made from is a row with no
+# accountKey, and "nothing" is a row that says so: tests/accuracy holds both to the systems' own records.
+NOTHING = {"nothing owed", "no deals", "no active subscription", "nobody else"}
+def about(rows):
+    return [r for r in rows if not ("accountKey" in r and r["accountKey"] is None and "noAccountBecause" in r)
+            and not (r.get("answer") in NOTHING or str(r.get("answer") or "").isupper()) and not str(r.get("match") or "").startswith("NO ACCOUNT")]
+def view(name, args=None): return about(invoke(name, args).get("data") or [])
 def check(name, want, got):
     global fail
     ok = want == got
@@ -64,9 +70,9 @@ print("== L0: the realm names no product ==")
 # derives (rules), projects (from-text) or names itself. Anything else in a query is a product.
 VOCAB_TYPES = {"CustomerAccount", "CrmAccount", "AccountContact", "AccountNote", "Opportunity", "FollowUp",
                "Meeting", "SupportCase", "SupportMessage", "BillingCustomer", "BillingSubscription",
-               "BillingInvoice", "PaymentAttempt"}
+               "BillingInvoice", "BillingPlan", "PaymentAttempt"}
 VOCAB_RELS = {"TRACKED_AS", "HAS_ACCOUNT_CONTACT", "HAS_OPPORTUNITY", "HAS_NOTE", "FOLLOW_UP_ON", "MEETING_WITH",
-              "HAS_CASE", "HAS_MESSAGE", "BILLED_AS", "HAS_SUBSCRIPTION", "HAS_INVOICE", "HAS_ATTEMPT"}
+              "HAS_CASE", "HAS_MESSAGE", "BILLED_AS", "HAS_SUBSCRIPTION", "HAS_INVOICE", "HAS_ATTEMPT", "ON_PLAN"}
 OWN = {"AtRiskAccount", "SHARES_ISSUE", "POSSIBLY_WITHHELD_OVER", "Attendee", "CustomerIssue", "RAISED",
        "WORKS_FOR", "TRACKED_BY"}
 def queries():
@@ -91,7 +97,7 @@ view_known = post("/api/v1/views/HealthKnownAccounts/invoke", {"args": {}})
 print("== the accounts: %s ==" % json.dumps((view_known.get("data") or [{}])[0]))
 
 print("== L1: every view answers by name ==")
-NAMES = ["HealthKnownAccounts", "HealthOpenCaseCountsByAccount", "HealthHighPriorityCaseCountsByAccount", "HealthOpenCasesByAccount", "HealthResolvedCasesByAccount", "HealthReceivablesByAccount", "HealthBillingByAccount",
+NAMES = ["HealthKnownAccounts", "HealthAccountSystems", "HealthUnmatchedRecords", "HealthOpenCaseCountsByAccount", "HealthHighPriorityCaseCountsByAccount", "HealthOpenCasesByAccount", "HealthResolvedCasesByAccount", "HealthReceivablesByAccount", "HealthBillingByAccount",
          "HealthRecurringByAccount", "HealthPipelineByAccount", "HealthCrmRecordByAccount", "HealthCompanyNotesForOpenCases",
          "HealthDealNotesForOpenCases", "HealthContactNotesForOpenCases", "HealthSellingIntoTrouble", "HealthOwingAndWaiting",
          "HealthRevenueBehindCases", "HealthBilledButUnknownToCrm",
@@ -115,15 +121,15 @@ crm = {r["accountKey"] for r in V["HealthCrmRecordByAccount"]}
 # Money views answer one row per account AND currency, so a figure is compared per (account, currency).
 owed_cur = {(r["accountKey"], r["currency"]): r for r in V["HealthReceivablesByAccount"]}
 pipe_cur = {(r["accountKey"], r["currency"]): r for r in V["HealthPipelineByAccount"]}
-recur_cur = {(r["accountKey"], r["currency"]): r for r in V["HealthRecurringByAccount"]}
+recur_cur = {(r["accountKey"], r["currency"], r["interval"]): r for r in V["HealthRecurringByAccount"]}
 def per_account(rows, col):
     out = {}
     for r in rows: out[r["accountKey"]] = out.get(r["accountKey"], 0) + (r.get(col) or 0)
     return out
 open_pipe = per_account(V["HealthPipelineByAccount"], "openPipeline")
 def ukeys(rows): return sorted(set(r["accountKey"] for r in rows))
-check("no money view sums across currencies: one row per (account, currency)", True,
-      all(len({(r["accountKey"], r["currency"]) for r in V[n]}) == len(V[n])
+check("no money view sums across currencies or intervals: one row per (account, currency, interval)", True,
+      all(len({(r["accountKey"], r["currency"], r.get("interval")) for r in V[n]}) == len(V[n])
           for n in ("HealthReceivablesByAccount", "HealthRecurringByAccount", "HealthPipelineByAccount",
                     "HealthOwingAndWaiting", "HealthRevenueBehindCases", "HealthSellingIntoTrouble")))
 check("owing AND waiting", sorted(set(cases) & set(owed)), ukeys(V["HealthOwingAndWaiting"]))
@@ -180,7 +186,8 @@ for r in V["HealthAtRiskAccounts"]:
     if r.get("unpaidWhileWaiting") is not None:
         check("rule value: unpaid invoices for %s" % r["accountKey"], unpaid_by[r["accountKey"]], r["unpaidWhileWaiting"])
     if r.get("openDealsWhileWaiting") is not None:
-        check("rule value: open deals for %s" % r["accountKey"], deals_by[r["accountKey"]], r["openDealsWhileWaiting"])
+        # The rule counts the open deals worth something; the pipeline view counts them all.
+        check("rule value: open deals for %s" % r["accountKey"], True, 0 < r["openDealsWhileWaiting"] <= deals_by[r["accountKey"]])
 # Shared issues are by AREA: every account named has an open case, every area is shared by two or more.
 areas = V["HealthSharedIssues"]
 check("shared issue: every account in an area has an open case", True, all(k in cases for r in areas for k in r["accountKeys"]))
@@ -213,7 +220,7 @@ if both:
         calls = (env.get("metrics") or {}).get("externalCalls")
         check("%s(%s) source calls <= %d" % (name, top, LIMIT), True, calls is not None and calls <= LIMIT)
         if calls is not None: print("       %s made %d source call(s)" % (name, calls))
-        return env.get("data") or []
+        return about(env.get("data") or [])
     one = bounded("HealthCasesForAccount", {"accountKey": top, "status": "open"})
     check("  cases for %s = the book's open cases" % top, cases[top]["openCases"], len(one))
     one = bounded("HealthReceivablesForAccount", {"accountKey": top})
@@ -229,12 +236,11 @@ if both:
     def _after(d): return str(_dt.date.fromisoformat(d[:10]) + _dt.timedelta(days=1))
     check("  renewsOn of %s's subscriptions is the day after periodEndsOn" % top, True,
           bool(one) and all(r["renewsOn"] == _after(r["periodEndsOn"]) for r in one if r.get("periodEndsOn")))
-    for cur in sorted({r["currency"] for r in one}):
-        check("  next renewal of %s in %s = the book's" % (top, cur), (recur_cur.get((top, cur)) or {}).get("nextRenewal"),
-              min(r["renewsOn"] for r in one if r["currency"] == cur and r.get("renewsOn")))
-    for cur in sorted({r["currency"] for r in one} | {c for (k, c) in recur_cur if k == top}):
-        check("  per period of %s in %s = the book's" % (top, cur), round(recur_cur.get((top, cur), {}).get("perPeriod", 0), 2),
-              round(sum(r["amount"] or 0 for r in one if r["currency"] == cur), 2))
+    for split in sorted({(r["currency"], r["interval"]) for r in one} | {(c, i) for (k, c, i) in recur_cur if k == top}, key=str):
+        mine = [r for r in one if (r["currency"], r["interval"]) == split]
+        book = recur_cur.get((top, *split)) or {}
+        check("  next renewal of %s in %s = the book's" % (top, split), book.get("nextRenewal"), min((r["renewsOn"] for r in mine if r.get("renewsOn")), default=None))
+        check("  per period of %s in %s = the book's" % (top, split), round(book.get("perPeriod", 0), 2), round(sum(r["amount"] or 0 for r in mine), 2))
     # The anchored rule set: the accounts sharing an area with this one are exactly those the
     # area view lists beside it. Not call-bounded: "who else" needs the whole desk.
     others = sorted(r["otherKey"] for r in view("HealthSharedIssuesForAccount", {"accountKey": top}))

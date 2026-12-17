@@ -226,10 +226,10 @@
   <ul>
     <li><code>HealthOpenCasesByAccount</code> — open support cases per account (waiting on us; pending ones wait on the customer and are left out): count, high priority, longest thread, oldest opened, subjects.</li>
     <li><code>HealthResolvedCasesByAccount</code> — resolved cases per account and when the last was closed.</li>
-    <li><code>HealthReceivablesByAccount</code> — unpaid invoices per account, how many failed collection, the amount owed.</li>
+    <li><code>HealthReceivablesByAccount</code> — unpaid invoices per account and currency, how many failed collection, the amount owed.</li>
     <li><code>HealthBillingByAccount</code> — every invoice issued per account and how many were paid.</li>
-    <li><code>HealthRecurringByAccount</code> — active subscriptions per account: amount per billing period and next renewal.</li>
-    <li><code>HealthPipelineByAccount</code> — deals per account: open pipeline, open deal names, next close date, won and lost counts.</li>
+    <li><code>HealthRecurringByAccount</code> — active subscriptions per account, currency and billing interval: amount per period and next renewal.</li>
+    <li><code>HealthPipelineByAccount</code> — deals per account and currency: open pipeline, open deal names, next close date, won, lost and archived counts. Leads not yet qualified are not deals.</li>
     <li><code>HealthCrmRecordByAccount</code> — whether the CRM has a record of the account at all.</li>
     <li><code>HealthCompanyNotesForOpenCases</code>, <code>HealthDealNotesForOpenCases</code>, <code>HealthContactNotesForOpenCases</code> — for accounts with an open case only: the text and date of every CRM note on the company, on its deals and on its people.</li>
   </ul>
@@ -344,6 +344,17 @@
     var sym = { USD: '$', EUR: '€', GBP: '£', AUD: 'A$' }[currency];
     return (sym ? sym : '') + s + (currency && !sym ? ' ' + currency : '');
   }
+  /* A money view has a row per currency (and per billing interval), so one account may have several of
+     each. Every figure is shown, and none is added to another: '$150 + €70', '$10 a month + $120 a year'. */
+  var SPLIT = { owed: 1, recurring: 1, pipeline: 1, billing: 1 };
+  var PER = { weekly: ' a week', monthly: ' a month', month: ' a month', quarterly: ' a quarter', semiannual: ' a half-year', yearly: ' a year', year: ' a year' };
+  function every(row, col) {
+    return (row ? row.all : []).filter(function (x) { return x[col]; })
+      .map(function (x) { return money(x[col], x.currency) + (col === 'perPeriod' ? PER[x.interval] || ' a period' : ''); }).join(' + ') || money(0);
+  }
+  function tally(row, col) { return (row ? row.all : []).reduce(function (n, x) { return n + (x[col] || 0); }, 0); }
+  function gather(row, col) { return [].concat.apply([], (row ? row.all : []).map(function (x) { return list(x[col]); })); }
+  function earliest(row, col) { return (row ? row.all : []).map(function (x) { return x[col]; }).filter(Boolean).sort()[0] || null; }
   function toDate(v) { if (!v) return null; var d = new Date(String(v).replace(' ', 'T')); return isNaN(d) ? null : d; }
   function day(v) { var d = toDate(v); return d ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''; }
   function daysFromNow(v) { var d = toDate(v); return d ? Math.round((d - new Date()) / 864e5) : null; }
@@ -406,13 +417,19 @@
     popNext = true;
     $('asof').textContent = 'Read ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     $('refresh').disabled = false;
-    renderProblems(failed, unkeyed);
+    renderProblems(failed, unkeyed, facts);
     render();
   }
 
-  function renderProblems(failed, unkeyed) {
+  function renderProblems(failed, unkeyed, facts) {
+    /* Rows with no accountKey are records no account could be made from. They are on no card, so say so. */
+    var loose = function (k) { return (facts && facts[k] || []).filter(function (r) { return !r.accountKey; }); };
+    var sum = function (k, col) { return loose(k).reduce(function (n, r) { return n + (r[col] || 0); }, 0); };
+    var lost = [[sum('cases', 'openCases'), 'open case'], [sum('owed', 'unpaidInvoices'), 'unpaid invoice'], [sum('pipeline', 'openDeals'), 'open deal']]
+      .filter(function (x) { return x[0]; }).map(function (x) { return plural(x[0], x[1]); });
     var pre = (unkeyed && unkeyed.length)
       ? '<div class="notice">Some companies may be missing: ' + escapeHtml(unkeyed.join(', ')) + ' could not be read, so companies known only to that system are not accounts yet. See \u201CHow it works\u201D to change which views are read.</div>' : '';
+    if (lost.length) pre += '<div class="notice">Not on any card: ' + escapeHtml(lost.join(', ')) + ' with no company domain in their own system, so they cannot be matched to the others. HealthUnmatchedRecords lists the records.</div>';
     if (!failed.length) { $('problems').innerHTML = pre; return; }
     var systems = Array.from(new Set(failed.map(function (f) { return SYSTEM_OF[f.key]; })));
     $('problems').innerHTML = pre + '<div class="notice">Part of the picture is missing: ' + escapeHtml(systems.join(' and ')) +
@@ -427,10 +444,12 @@
     var by = {};
     Object.keys(facts).forEach(function (k) {
       facts[k].forEach(function (row) {
-        if (!row.accountKey) return;
+        if (!row.accountKey) return;   // a record no account could be made from: counted in renderProblems
         var a = by[row.accountKey] || (by[row.accountKey] = { accountKey: row.accountKey, name: row.account || row.accountKey });
         if (row.account) a.name = row.account;
-        if (MANY[k]) (a[MANY[k]] || (a[MANY[k]] = [])).push(row); else a[k] = row;
+        if (MANY[k]) (a[MANY[k]] || (a[MANY[k]] = [])).push(row);
+        else if (SPLIT[k] && a[k]) a[k].all.push(row);
+        else { a[k] = row; if (SPLIT[k]) row.all = [row]; }
       });
     });
     /* Shared issues arrive by AREA, not by account: each row is one product area and the domains of
@@ -446,9 +465,9 @@
       var a = by[key], R = [], G = [];
       var cases = a.cases, owed = a.owed, rec = a.recurring, pipe = a.pipeline;
       var openCases = cases ? cases.openCases : 0;
-      var openPipeline = pipe ? (pipe.openPipeline || 0) : 0;
-      var owedAmt = owed ? (owed.owed || 0) : 0;
-      var renewIn = rec ? daysFromNow(rec.nextRenewal) : null;
+      var openPipeline = tally(pipe, 'openPipeline');   // how much there is to rank by; shown per currency
+      var owedAmt = tally(owed, 'owed');
+      var renewIn = rec ? daysFromNow(earliest(rec, 'nextRenewal')) : null;
       var subjects = cases ? list(cases.subjects) : [];
 
       /* WHAT THE MODEL READ. How much the problem hurts and how the customer sounds, per case, from
@@ -503,18 +522,18 @@
       if (risk && risk.openDealsWhileWaiting != null) {
         R.push(mild
           ? { id: 'selling', sev: 2, title: 'Open request while selling', src: ['crm', 'support'],
-              head: '<b>' + money(openPipeline, pipe && pipe.currency) + ' in open deals</b> while they wait on a request',
-              text: 'Open: ' + list(pipe && pipe.openDealNames).join(', ') + '. Nothing here is broken for them — but the answer to the request may decide the deal.',
+              head: '<b>' + every(pipe, 'openPipeline') + ' in open deals</b> while they wait on a request',
+              text: 'Open: ' + gather(pipe, 'openDealNames').join(', ') + '. Nothing here is broken for them — but the answer to the request may decide the deal.',
               items: triageItems.length ? triageItems : subjects }
           : { id: 'selling', sev: 1, title: 'Selling into a problem', src: ['crm', 'support'],
-              head: '<b>' + money(openPipeline, pipe && pipe.currency) + ' in open deals</b> while ' + plural(openCases, 'case is', 'cases are') + ' open',
-              text: 'Open: ' + list(pipe && pipe.openDealNames).join(', ') + '.',
+              head: '<b>' + every(pipe, 'openPipeline') + ' in open deals</b> while ' + plural(openCases, 'case is', 'cases are') + ' open',
+              text: 'Open: ' + gather(pipe, 'openDealNames').join(', ') + '.',
               items: triageItems.length ? triageItems : subjects });
       }
       if (risk && risk.unpaidWhileWaiting != null) {
         var held = (a.withheld || []);
         R.push({ id: 'owing', sev: 1, title: 'Not paying, and waiting on us', src: ['billing', 'support'],
-          head: '<b>' + money(owedAmt, owed && owed.currency) + ' unpaid</b> and ' + plural(openCases, 'case', 'cases') + ' open — possibly one conversation',
+          head: '<b>' + every(owed, 'owed') + ' unpaid</b> and ' + plural(openCases, 'case', 'cases') + ' open — possibly one conversation',
           text: held.length
             ? 'The case was raised on ' + day(held[0].caseOpenedOn) + ', BEFORE invoice ' + held[0].invoice + ' fell due on ' + day(held[0].dueOn) + '. They had a problem with us before we asked for this money, and still have it. Collections should not call without knowing.'
             : 'Before collections calls, find out whether they are holding payment over the problem.',
@@ -522,12 +541,12 @@
       }
       if (risk && risk.failedPayments != null) {
         R.push({ id: 'failed', sev: 1, title: 'Payment failed', src: ['billing'],
-          head: '<b>Collection failed</b> on ' + plural(risk.failedPayments, 'invoice') + (owed ? ' — ' + money(owedAmt, owed.currency) + ' owed' : ''),
+          head: '<b>Collection failed</b> on ' + plural(risk.failedPayments, 'invoice') + (owed ? ' — ' + every(owed, 'owed') + ' owed' : ''),
           text: 'Billing tried to collect and could not.', links: owed ? invoiceLinks(owed) : [] });
       }
       if (risk && risk.renewsOn) {
         R.push({ id: 'renewal', sev: mild ? 2 : 1, title: 'Renews soon with a case open', src: ['billing', 'support'],
-          head: '<b>Renews in ' + plural(Math.max(0, daysFromNow(risk.renewsOn)), 'day') + '</b>' + (rec ? ' (' + money(rec.perPeriod, rec.currency) + ' a period)' : '') + ' with a case still open',
+          head: '<b>Renews in ' + plural(Math.max(0, daysFromNow(risk.renewsOn)), 'day') + '</b>' + (rec ? ' (' + every(rec, 'perPeriod') + ')' : '') + ' with a case still open',
           text: 'Next renewal ' + day(risk.renewsOn) + '.', items: subjects });
       }
       if (openCases && has('crm') && !a.crm && has('billing') && !a.billing) {
@@ -538,7 +557,7 @@
       if (risk && risk.billedButUnknownToCrm) {
         R.push({ id: 'unowned', sev: 2, title: 'Billed, but nobody owns them', src: ['billing', 'crm'],
           head: '<b>The CRM has no record</b> of a customer billing invoices',
-          text: (a.billing ? plural(a.billing.invoices, 'invoice') + ' issued' : 'Invoiced') + (rec ? ', ' + money(rec.perPeriod, rec.currency) + ' a period' : '') + ', and no account, owner or deal in the CRM.' });
+          text: (a.billing ? plural(tally(a.billing, 'invoices'), 'invoice') + ' issued' : 'Invoiced') + (rec ? ', ' + every(rec, 'perPeriod') + '' : '') + ', and no account, owner or deal in the CRM.' });
       }
       /* SUPPORTING: they sharpen a card that is already here and never put one here alone. */
       if (R.length && risk && risk.highPriorityCases != null) {
@@ -556,8 +575,8 @@
         var cur = pipe && pipe.currency;
         var clusterPipe = others.reduce(function (t, ok) {
           var p = by[ok] && by[ok].pipeline;
-          return t + (p && p.currency === cur ? p.openPipeline || 0 : 0);
-        }, openPipeline);
+          return t + (p ? p.all.filter(function (x) { return x.currency === cur; }).reduce(function (n, x) { return n + (x.openPipeline || 0); }, 0) : 0);
+        }, pipe ? pipe.openPipeline || 0 : 0);
         var SHOWN = 12;
         R.push({ id: 'shared', sev: 2, title: 'Others have this too', src: ['support'],
           head: '<b>' + plural(others.length, 'other customer has', 'other customers have') + ' a case open in the same area</b>',
@@ -565,19 +584,19 @@
           items: others.slice(0, SHOWN).map(function (ok) { return (by[ok] && by[ok].name) || ok; })
             .concat(others.length > SHOWN ? ['and ' + (others.length - SHOWN) + ' more'] : []) });
       }
-      var closeIn = pipe ? daysFromNow(pipe.nextClose) : null;
+      var closeIn = pipe ? daysFromNow(earliest(pipe, 'nextClose')) : null;
       /* A SUPPORTING reason. An overdue close date sharpens a card that is already here ("and the
          deal has slipped"), but on its own it is CRM hygiene, not a customer in trouble — and a
          pipeline full of optimistic dates would otherwise bury the accounts that are. */
-      var overdue = !!(pipe && pipe.openDeals > 0 && closeIn !== null && closeIn < 0);
+      var overdue = !!(pipe && tally(pipe, 'openDeals') > 0 && closeIn !== null && closeIn < 0);
       if (overdue && R.length) {
         R.push({ id: 'stalled', sev: 2, title: 'Deal past its close date', src: ['crm'],
-          head: '<b>' + money(openPipeline) + ' was due to close ' + plural(-closeIn, 'day') + ' ago</b>',
-          text: 'Still open: ' + list(pipe.openDealNames).join(', ') + '. Expected close ' + day(pipe.nextClose) + '.' });
+          head: '<b>' + every(pipe, 'openPipeline') + ' was due to close ' + plural(-closeIn, 'day') + ' ago</b>',
+          text: 'Still open: ' + gather(pipe, 'openDealNames').join(', ') + '. Expected close ' + day(earliest(pipe, 'nextClose')) + '.' });
       }
-      if (owedAmt > 0 && !openCases && !(owed.failedInvoices > 0)) {
+      if (owedAmt > 0 && !openCases && !tally(owed, 'failedInvoices')) {
         R.push({ id: 'unpaid', sev: 2, title: 'Owes us', src: ['billing'],
-          head: '<b>' + money(owedAmt, owed.currency) + ' unpaid</b> across ' + plural(owed.unpaidInvoices, 'invoice'),
+          head: '<b>' + every(owed, 'owed') + ' unpaid</b> across ' + plural(tally(owed, 'unpaidInvoices'), 'invoice'),
           text: 'Payment is pending. Nothing else is wrong with this account.', links: invoiceLinks(owed) });
       }
 
@@ -587,33 +606,37 @@
       if (!R.length && knowCases && knowOwed && !openCases && owedAmt === 0) {
         if (openPipeline > 0 && !overdue) {
           G.push({ id: 'runway', title: 'Clear runway', src: ['crm', 'support', 'billing'],
-            head: '<b>' + money(openPipeline) + ' open</b>, no case open and nothing owed',
-            text: 'Nothing stands between this customer and a yes. Open: ' + list(pipe.openDealNames).join(', ') + '.' });
+            head: '<b>' + every(pipe, 'openPipeline') + ' open</b>, no case open and nothing owed',
+            text: 'Nothing stands between this customer and a yes. Open: ' + gather(pipe, 'openDealNames').join(', ') + '.' });
         }
         if (renewIn !== null && renewIn >= 0 && renewIn <= RENEWAL_DAYS) {
           G.push({ id: 'renewEasy', title: 'Easy renewal', src: ['billing', 'support'],
             head: '<b>Renews in ' + plural(renewIn, 'day') + '</b> with nothing open and nothing owed',
-            text: money(rec.perPeriod, rec.currency) + ' a period, next renewal ' + day(rec.nextRenewal) + '.' });
+            text: every(rec, 'perPeriod') + ', next renewal ' + day(earliest(rec, 'nextRenewal')) + '.' });
         }
         if (a.resolved && a.resolved.resolvedCases > 0) {
           G.push({ id: 'fixed', title: 'Just fixed', src: ['support'],
             head: '<b>' + plural(a.resolved.resolvedCases, 'case') + ' resolved</b>, none open — a good moment to call',
             text: 'Last resolved ' + day(a.resolved.lastResolved) + '.', items: list(a.resolved.subjects).slice(0, 4) });
         }
-        if (a.billing && a.billing.invoices >= 3 && a.billing.paidInvoices === a.billing.invoices) {
+        if (tally(a.billing, 'invoices') >= 3 && tally(a.billing, 'paidInvoices') === tally(a.billing, 'invoices')) {
           G.push({ id: 'payer', title: 'Pays every invoice', src: ['billing'],
-            head: '<b>' + a.billing.invoices + ' of ' + a.billing.invoices + ' invoices paid</b>',
+            head: '<b>' + tally(a.billing, 'invoices') + ' of ' + tally(a.billing, 'invoices') + ' invoices paid</b>',
             text: 'Not one late or failed.' });
         }
-        if (pipe && pipe.wonDeals > 0 && pipe.openDeals === 0 && rec) {
+        if (tally(pipe, 'wonDeals') > 0 && !tally(pipe, 'openDeals') && rec) {
           G.push({ id: 'grow', title: 'Room to grow', src: ['crm', 'billing'],
-            head: '<b>Bought before, nothing open now</b>, and still paying ' + money(rec.perPeriod, rec.currency) + ' a period',
-            text: plural(pipe.wonDeals, 'deal') + ' won, and no open conversation about the next one.' });
+            head: '<b>Bought before, nothing open now</b>, and still paying ' + every(rec, 'perPeriod') + '',
+            text: plural(tally(pipe, 'wonDeals'), 'deal') + ' won, and no open conversation about the next one.' });
         }
       }
 
-      var stake = (rec ? rec.perPeriod || 0 : 0) + openPipeline + owedAmt;
-      var entry = { a: a, stake: stake, reasons: R.length ? R : G };
+      var stake = tally(rec, 'perPeriod') + openPipeline + owedAmt;
+      var stakeBy = {};
+      [[rec, 'perPeriod'], [pipe, 'openPipeline'], [owed, 'owed']].forEach(function (s) {
+        (s[0] ? s[0].all : []).forEach(function (x) { stakeBy[x.currency] = (stakeBy[x.currency] || 0) + (x[s[1]] || 0); });
+      });
+      var entry = { a: a, stake: stake, stakeBy: stakeBy, reasons: R.length ? R : G };
       entry.signature = entry.reasons.map(function (r) { return r.id; }).join('+');
       entry.sev = R.length ? Math.min.apply(null, R.map(function (r) { return r.sev; })) : 0;
       if (R.length) bad.push(entry); else if (G.length) good.push(entry); else if (overdue) slipped.push(entry);
@@ -627,7 +650,7 @@
   }
 
   function invoiceLinks(owed) {
-    var urls = list(owed.invoiceUrls), nums = list(owed.invoices);
+    var urls = gather(owed, 'invoiceUrls'), nums = gather(owed, 'invoices');
     return nums.map(function (n, i) { return { label: 'Invoice ' + n, url: urls[i] || null }; });
   }
 
@@ -644,9 +667,9 @@
 
   function stakeParts(a) {
     var parts = [];
-    if (a.recurring) parts.push(money(a.recurring.perPeriod, a.recurring.currency) + '<span class="stakelbl">/period</span>');
-    if (a.pipeline && a.pipeline.openPipeline > 0) parts.push(money(a.pipeline.openPipeline) + '<span class="stakelbl">pipeline</span>');
-    if (!parts.length && a.owed) parts.push(money(a.owed.owed, a.owed.currency) + '<span class="stakelbl">owed</span>');
+    if (a.recurring) parts.push(escapeHtml(every(a.recurring, 'perPeriod')));
+    if (tally(a.pipeline, 'openPipeline') > 0) parts.push(every(a.pipeline, 'openPipeline') + '<span class="stakelbl">pipeline</span>');
+    if (!parts.length && a.owed) parts.push(every(a.owed, 'owed') + '<span class="stakelbl">owed</span>');
     return parts.slice(0, 2).join(' &nbsp;');
   }
 
@@ -667,8 +690,11 @@
     ['bad', 'good'].forEach(function (lane) {
       var rows = visible(lane);
       $(lane + '-count').textContent = rows.length;
-      var total = rows.reduce(function (s, e) { return s + e.stake; }, 0);
-      $(lane + '-stake').innerHTML = rows.length ? '<span class="num">' + escapeHtml(money(total)) + '</span> ' + (lane === 'bad' ? 'at stake' : 'in play') : '';
+      var totals = {};
+      rows.forEach(function (e) { Object.keys(e.stakeBy).forEach(function (c) { totals[c] = (totals[c] || 0) + e.stakeBy[c]; }); });
+      var total = Object.keys(totals).filter(function (c) { return totals[c]; }).sort(function (x, y) { return totals[y] - totals[x]; })
+        .map(function (c) { return money(totals[c], c); }).join(' + ') || money(0);
+      $(lane + '-stake').innerHTML = rows.length ? '<span class="num">' + escapeHtml(total) + '</span> ' + (lane === 'bad' ? 'at stake' : 'in play') : '';
       var emptyMsg = filterText.trim()
         ? 'Nothing here matches “' + escapeHtml(filterText.trim()) + '”. Press Enter to ask the graph instead.'
         : (model.failed.length ? 'Nothing to show from the systems that answered.' :
@@ -680,7 +706,11 @@
     var sl = model.slipped || [];
     $('slipped').innerHTML = sl.length
       ? escapeHtml(plural(sl.length, 'other account has', 'other accounts have')) + ' an open deal past its expected close date and nothing else wrong \u2014 ' +
-        escapeHtml(money(sl.reduce(function (t, e) { return t + (e.a.pipeline.openPipeline || 0); }, 0))) + ' of pipeline whose dates the CRM should revisit.'
+        escapeHtml((function () {
+          var by = {};
+          sl.forEach(function (e) { e.a.pipeline.all.forEach(function (x) { by[x.currency] = (by[x.currency] || 0) + (x.openPipeline || 0); }); });
+          return Object.keys(by).filter(function (c) { return by[c]; }).map(function (c) { return money(by[c], c); }).join(' + ');
+        })()) + ' of pipeline whose dates the CRM should revisit.'
       : '';
     var n = visible(sel.lane).length;
     if (sel.index >= n) sel.index = Math.max(0, n - 1);
@@ -815,12 +845,12 @@
 
   function openDrawer(e, lane) {
     var a = e.a, kpis = [];
-    if (a.recurring) kpis.push([money(a.recurring.perPeriod, a.recurring.currency), 'per period']);
-    if (a.pipeline) kpis.push([money(a.pipeline.openPipeline || 0), 'open pipeline']);
-    kpis.push([a.owed ? money(a.owed.owed, a.owed.currency) : '0', 'owed']);
+    if (a.recurring) kpis.push([every(a.recurring, 'perPeriod'), 'they pay']);
+    if (a.pipeline) kpis.push([every(a.pipeline, 'openPipeline'), 'open pipeline']);
+    kpis.push([a.owed ? every(a.owed, 'owed') : '0', 'owed']);
     kpis.push([a.cases ? String(a.cases.openCases) : '0', 'open cases']);
-    if (a.recurring) kpis.push([day(a.recurring.nextRenewal), 'next renewal']);
-    if (a.pipeline) kpis.push([a.pipeline.wonDeals + ' / ' + a.pipeline.lostDeals, 'won / lost']);
+    if (a.recurring) kpis.push([day(earliest(a.recurring, 'nextRenewal')), 'next renewal']);
+    if (a.pipeline) kpis.push([tally(a.pipeline, 'wonDeals') + ' / ' + tally(a.pipeline, 'lostDeals'), 'won / lost']);
 
     var reasons = e.reasons.map(function (r) {
       var cls = lane === 'good' ? 'good' : (r.sev === 2 ? 'warn' : 'bad');
@@ -851,7 +881,7 @@
       '<div class="sub">' + link(a.accountKey, 'https://' + a.accountKey) + (a.crm ? '' : ' · no CRM record') + '</div>' +
       '<div class="kpis">' + kpis.map(function (k) { return '<div class="kpi"><div class="v num">' + escapeHtml(k[0]) + '</div><div class="l">' + escapeHtml(k[1]) + '</div></div>'; }).join('') + '</div>' +
       '<div class="sect">' + (lane === 'good' ? 'Why this is good news' : 'Why this needs attention') + '</div>' + reasons +
-      (a.recurring ? '<div class="sect">What they pay for</div><div class="reason"><p>' + escapeHtml(list(a.recurring.products).join(' · ')) + '</p></div>' : '') +
+      (a.recurring ? '<div class="sect">What they pay for</div><div class="reason"><p>' + escapeHtml(gather(a.recurring, 'products').join(' · ')) + '</p></div>' : '') +
       (open.length ? '<div class="sect">Open it where the work happens</div><div class="actions">' + open.map(function (o) { return '<span class="tag">' + o + '</span>'; }).join('') + '</div>' : '') +
       '<div class="actions"><button id="drawer-ask">Ask about this account</button><button id="drawer-done">Mark done <kbd>e</kbd></button></div>';
     $('drawer').classList.add('open'); $('scrim').classList.add('open'); $('drawer').setAttribute('aria-hidden', 'false');

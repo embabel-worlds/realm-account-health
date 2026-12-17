@@ -11,13 +11,14 @@
 
 - name: HealthWhatThisEmailRaises
   description: >-
-    What a pasted customer email raises, and that account's cases and debt. Paste a customer's email
-    (with its From line) and see what it means for us: each problem they raised, who raised it, the
-    account they belong to, that account's open support cases and what it owes (in major units of
-    `currency`; an account owing in two currencies gives a row per currency, and one that owes
-    nothing a row with owed 0). Nothing is stored — the email is read when asked. An account column
-    that is empty means the sender's company could not be matched to a customer (a personal address
-    such as gmail is declined on purpose), not that they owe nothing.
+    What a pasted customer email raises, and that account's cases and debt. Leaves out the account's
+    pending and resolved cases and its paid, draft and voided invoices. Paste a customer's email
+    (with its From line): each problem they raised, who raised it, the account the sender's domain
+    belongs to, that account's open support cases (the helpdesk's) and what it owes (billing's, in
+    `currency`: an account owing in two currencies gives a row per currency, and one that owes
+    nothing a row with owed 0). An empty account means the sender's company could not be matched, or
+    wrote from a personal address, NOT that they owe nothing: owed is then empty too. Nothing is
+    stored. E.g. "what does this email mean for us?" (email, as received).
   synonyms: [client, ticket]
   params:
     email:
@@ -36,18 +37,18 @@
     WITH p, i, a, collect(DISTINCT c.subject) AS openCases
     OPTIONAL MATCH (a)-[:BILLED_AS]->(:BillingCustomer)-[:HAS_INVOICE]->(inv:BillingInvoice)
     WHERE inv.paymentStatus <> 'succeeded'
-    WITH p, i, a, openCases, inv.currency AS currency, sum(inv.amount - inv.amountPaid) AS owed
+    WITH p, i, a, openCases, inv.currency AS currency, CASE WHEN a IS NOT NULL THEN coalesce(sum(inv.amount - inv.amountPaid), 0) END AS owed
     RETURN p.name AS sender, p.role AS role, i.summary AS issue, i.severity AS severity,
            a.accountKey AS accountKey, a.name AS account, openCases, owed, currency
 
 - name: HealthLinkIssuesToCases
   description: >-
-    A planning step: links issues from an email to the open cases on them. A planning step, not a
-    report: for each CustomerIssue projected from text, link it with TRACKED_BY to the open support
-    cases of the sender's account that are about the same problem, as judged by the model. A
-    CustomerIssue left with no TRACKED_BY is one nobody is working on yet. Run on its own it links
-    nothing, because CustomerIssues exist only inside the run that projected them; the planner
-    places it after a step that projects them (HealthWhatThisEmailRaises).
+    A planning step: links issues from an email to the open cases on them. Leaves out pending and
+    resolved cases, and every case not on the sender's account. Not a report: for each CustomerIssue
+    projected from text, TRACKED_BY links it to the open support cases about the same problem, as a
+    model judges. One left with none is one nobody is working on yet. Run on its own it links
+    nothing, because CustomerIssues exist only inside the run that projected them. E.g. after
+    HealthWhatThisEmailRaises, "is anybody already on this?"
   # `relevant` is the judgement, not a substring match: "invoice export failing" and "Nightly
   # export failing - we cannot close the month" share no phrase worth matching on.
   synonyms: [client, ticket]
