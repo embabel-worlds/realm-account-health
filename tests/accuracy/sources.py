@@ -36,10 +36,13 @@ def crm():
               "currency": l["company_currency"][1], "closeOn": (l["date_deadline"] if l["won_status"] == "pending" else (l["date_closed"] or "")[:10]) or None, "stage": l["stage_id"][1],
               "probability": l["probability"] / 100}
              for l in rows("crm.lead", ["name", "partner_id", "type", "active", "won_status", "probability", "expected_revenue", "company_currency", "date_deadline", "date_closed", "stage_id"])]
+    # What a person wrote is a note; what the CRM logged itself is counted, so a view must say it leaves it out.
     notes = [{"model": n["model"], "on": n["res_id"], "body": n["body"], "day": n["date"][:10]}
              for n in rows("mail.message", ["model", "res_id", "body", "date"], False, [["model", "in", ["res.partner", "crm.lead"]], ["message_type", "in", ["comment", "email"]]])]
+    logged = ask(f"{os.environ['ODOO'].rstrip('/')}/json/2/mail.message/search_count", {"Authorization": "Bearer " + os.environ["ODOO_KEY"]},
+                 {"domain": [["model", "in", ["res.partner", "crm.lead"]], ["message_type", "not in", ["comment", "email"]]]})
     return {"companies": companies, "people": {str(p["id"]): {"name": p["name"], "company": one(p["parent_id"])} for p in partners.values() if not p["is_company"] and p["active"]},
-            "deals": deals, "notes": notes,
+            "deals": deals, "notes": notes, "logged": logged,
             "followUps": [a["res_id"] for a in rows("mail.activity", ["res_model", "res_id"], False) if a["res_model"] == "res.partner"],
             "meetings": [{"start": m["start"][:10], "with": m["partner_ids"]} for m in rows("calendar.event", ["start", "partner_ids"], False)]}
 

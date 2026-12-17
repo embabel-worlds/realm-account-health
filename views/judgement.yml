@@ -122,8 +122,8 @@
   description: >-
     Whether sales knows about each account's open support problem. Leaves out accounts beyond the
     150 with the longest open threads (accountsInAll says how many have an open case); accounts with
-    no CRM record under their domain; pending and resolved cases; and cases that belong to no
-    account. Does ANYTHING sales has written, on the company, its deals or its people, touch what
+    no CRM record under their domain; pending and resolved cases; cases that belong to no
+    account; and what the CRM logged itself, which nobody wrote. Does ANYTHING sales has written, on the company, its deals or its people, touch what
     support is dealing with? aware or unaware, judged by a model from the notes and the case
     subjects; unaware with noteCount 0 means nothing was written. One opinion: check it against the
     notes. Kept up to 6 hours. E.g. "does sales know about this customer's problem?", "where is
@@ -181,10 +181,13 @@
     MATCH (k:CrmAccount)
     MATCH (a)-[:TRACKED_AS]->(k)
     OPTIONAL MATCH (k)-[:HAS_NOTE]->(onCompany:AccountNote)
+    WHERE onCompany.writtenBy = 'person'
     WITH a, k, accountsInAll, caseRows, collect(DISTINCT onCompany.body) AS companyNotes
     OPTIONAL MATCH (k)-[:HAS_OPPORTUNITY]->(:Opportunity)-[:HAS_NOTE]->(onDeal:AccountNote)
+    WHERE onDeal.writtenBy = 'person'
     WITH a, k, accountsInAll, caseRows, companyNotes, collect(DISTINCT onDeal.body) AS dealNotes
     OPTIONAL MATCH (k)-[:HAS_ACCOUNT_CONTACT]->(:AccountContact)-[:HAS_NOTE]->(onPerson:AccountNote)
+    WHERE onPerson.writtenBy = 'person'
     // Each list is aggregated into its OWN variable and joined in the next WITH. Written as
     // `companyNotes + dealNotes + collect(...)` in one item, the carried lists are not grouping keys,
     // and the engine evaluated it without complaint and dropped the deal and contact notes.

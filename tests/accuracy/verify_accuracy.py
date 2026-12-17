@@ -338,6 +338,7 @@ GONE = ("companies archived in the CRM", sum(not c["active"] for c in T["crm"]["
 PAID = ("paid invoices", len(INVOICES) - len(UNPAID), r"paid")
 DRAFT = ("invoices that are not bills: drafts, voided", T["billing"].get("otherInvoices", "-"), r"draft")
 TWO = [NO_CASE_KEY, NOT_OPEN]
+LOGGED = ("entries the CRM logged itself", T["crm"].get("logged", "-"), r"system|logged")
 CUR = ("more than one currency", len({i["currency"] for i in INVOICES}), r"currenc")
 IVS = ("more than one billing interval", len({s["interval"] for s in SUBS}), r"interval|month")
 INACTIVE = ("subscriptions not active: ended, or yet to start", T["billing"].get("otherSubscriptions", "-"), r"not active|ended|no active")
@@ -355,9 +356,9 @@ VIEWS = {
     "HealthRecurringByAccount": (recurring, [{}], [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
     "HealthPipelineByAccount": (pipeline, [{}], [LEADS, NO_CRM_KEY, GONE, CUR], lambda r: -r["openPipeline"]),
     "HealthCrmRecordByAccount": (crm_records, [{}], [NO_CRM_KEY, GONE], None),
-    "HealthCompanyNotesForOpenCases": (lambda: notes("the company"), [{}], [NO_CRM_KEY, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
-    "HealthDealNotesForOpenCases": (lambda: notes("a deal"), [{}], [NO_CRM_KEY, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
-    "HealthContactNotesForOpenCases": (lambda: notes("a contact"), [{}], [NO_CRM_KEY, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthCompanyNotesForOpenCases": (lambda: notes("the company"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthDealNotesForOpenCases": (lambda: notes("a deal"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
+    "HealthContactNotesForOpenCases": (lambda: notes("a contact"), [{}], [NO_CRM_KEY, LOGGED, ("accounts with no open case", len(ACCOUNTS) - len(OPEN_OF), r"no open case")], None),
     "HealthSellingIntoTrouble": (selling, [{}], TWO + [LEADS, NO_CRM_KEY, CUR], lambda r: -r["openPipeline"]),
     "HealthOwingAndWaiting": (owing, [{}], TWO + [PAID, DRAFT, NO_BILL_KEY, CUR], lambda r: -r["owed"]),
     "HealthRevenueBehindCases": (revenue, [{}], TWO + [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
@@ -371,7 +372,7 @@ VIEWS = {
     "HealthSharedIssuesForAccount": (shared_for, [{"accountKey": k} for k in KEYS], TWO, lambda r: -r["shared"]),
     "HealthPossiblyWithheld": (withheld, [{}], [NOT_OPEN, PAID, DRAFT, NO_CASE_KEY, ("unpaid invoices with no due date", sum(not i["due"] for i in UNPAID), r"no due date")], lambda r: -r["owed"]),
     "HealthCaseTriage": (triage, [{}], TWO + [("open cases past the limit", max(0, len(OPEN) - 150), r"150"), ("open cases the customer wrote nothing on", sum(not c.get("said") for c in OPEN) if os.environ.get("THREADS") else "-", r"written nothing")], None),
-    "HealthCrmAwareness": (awareness, [{}], TWO + [NO_CRM_KEY, ("accounts past the limit", max(0, len(OPEN_OF) - 150), r"150")], None),
+    "HealthCrmAwareness": (awareness, [{}], TWO + [NO_CRM_KEY, LOGGED, ("accounts past the limit", max(0, len(OPEN_OF) - 150), r"150")], None),
     "HealthWhatThisEmailRaises": (None, [], [NOT_OPEN, PAID, DRAFT, CUR, ("senders no account is found for", "-", r"could not be matched")], None),
     "HealthLinkIssuesToCases": (None, [], [NOT_OPEN], None),
     "StewardUnacknowledgedRisk": (steward, [{}], [("at-risk accounts followed up", len(set(RISK) & BUSY), r"ANY follow-up"), NO_CRM_KEY], None),

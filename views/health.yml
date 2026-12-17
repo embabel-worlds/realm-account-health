@@ -438,6 +438,7 @@
     WITH DISTINCT a
     MATCH (k:CrmAccount)
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_NOTE]->(n:AccountNote)
+    WHERE n.writtenBy = 'person'
     RETURN a.accountKey AS accountKey, 'the company' AS writtenOn, k.name AS subject,
            n.writtenOn AS date, n.body AS body
     ORDER BY date DESC, accountKey, subject, body
@@ -458,6 +459,7 @@
     WITH DISTINCT a
     MATCH (k:CrmAccount)
     MATCH (n:AccountNote)
+    WHERE n.writtenBy = 'person'
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_OPPORTUNITY]->(o:Opportunity)-[:HAS_NOTE]->(n)
     RETURN a.accountKey AS accountKey, 'a deal' AS writtenOn, o.title AS subject,
            n.writtenOn AS date, n.body AS body
@@ -479,6 +481,7 @@
     WITH DISTINCT a
     MATCH (k:CrmAccount)
     MATCH (a)-[:TRACKED_AS]->(k)-[:HAS_ACCOUNT_CONTACT]->(p:AccountContact)-[:HAS_NOTE]->(n:AccountNote)
+    WHERE n.writtenBy = 'person'
     RETURN a.accountKey AS accountKey, 'a contact' AS writtenOn, p.name AS subject,
            n.writtenOn AS date, n.body AS body
     ORDER BY date DESC, accountKey, subject, body
