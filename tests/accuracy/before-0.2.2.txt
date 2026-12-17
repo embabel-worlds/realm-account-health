@@ -1,0 +1,40 @@
+Realm 0.2.2 (358e24f), before any view was changed, on realm-odoo f89da95, realm-chatwoot 7d1fa28 and realm-lago 6395244.
+verify_accuracy.py against two sets of books, 2026-12-17. rows = askings whose rows were the systems' own, columns added since aside;
+untold = things left out, or joined away, that the reader is not told of.
+
+view                                  rows, awkward books    rows, tidy books       untold
+HealthKnownAccounts                   1/1                    1/1                    1
+HealthOpenCaseCountsByAccount         0/1 (1 refused)        1/1                    2
+HealthHighPriorityCaseCountsByAccount 0/1                    1/1                    3
+HealthOpenCasesByAccount              0/1 (1 refused)        1/1                    1
+HealthResolvedCasesByAccount          0/1                    1/1                    1
+HealthCasesForAccount                 6/9                    3/9                    1
+HealthReceivablesByAccount            0/1                    1/1                    2
+HealthBillingByAccount                0/1                    1/1                    2
+HealthRecurringByAccount              0/1                    1/1                    2
+HealthPipelineByAccount               0/1                    1/1                    3
+HealthCrmRecordByAccount              0/1                    0/1                    2
+HealthCompanyNotesForOpenCases        0/1 (1 refused)        1/1                    2
+HealthDealNotesForOpenCases           0/1 (1 refused)        1/1                    2
+HealthContactNotesForOpenCases        0/1 (1 refused)        1/1                    2
+HealthSellingIntoTrouble              0/1 (1 refused)        1/1                    4
+HealthOwingAndWaiting                 0/1 (1 refused)        1/1                    4
+HealthRevenueBehindCases              0/1 (1 refused)        1/1                    5
+HealthBilledButUnknownToCrm           0/1                    0/1                    1
+HealthFindAccount                     4/6                    3/5                    1
+HealthReceivablesForAccount           3/6                    2/6                    2
+HealthPipelineForAccount              2/6                    3/6                    3
+HealthRecurringForAccount             0/6                    0/6                    2
+HealthAtRiskAccounts                  0/2                    2/2                    3
+HealthSharedIssues                    1/1                    1/1                    2
+HealthSharedIssuesForAccount          3/6 (3 refused)        1/6 (5 refused)        2
+HealthPossiblyWithheld                1/1                    1/1                    4
+HealthCaseTriage                      0/1                    0/0                    4
+HealthCrmAwareness                    0/1                    0/1                    4
+HealthWhatThisEmailRaises             0/0                    0/0                    3
+HealthLinkIssuesToCases               0/0                    0/0                    1
+StewardUnacknowledgedRisk             0/1                    1/1                    2
+StewardRenewalsWithoutCall            1/1                    1/1                    1
+ChaserUnchasedOverdue                 0/1                    1/1                    4
+ChaserWonWithoutSubscription          0/1                    1/1                    2
+ChaserFailedPayments                  0/1                    1/1                    4
