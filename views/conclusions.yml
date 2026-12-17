@@ -71,7 +71,8 @@
     cases, cases with no area-* tag, cases that belong to no account, and the account itself. Per
     account: otherKey, otherAccount, shared (areas in common) and areas, most in common first.
     Nobody: one row with shared 0, whose answer says whether the account has an open case with an
-    area at all. E.g. "does anyone else have <customer>'s problem?"
+    area at all, or the argument is no account key (a company name: find the account with
+    HealthFindAccount first) or one no account holds. E.g. "does anyone else have <customer>'s problem?"
   synonyms: [client, ticket]
   params:
     accountKey:
@@ -95,9 +96,17 @@
     WITH collect({key: key, name: name, held: held}) AS accounts
     WITH accounts, [x IN accounts WHERE x.key = $accountKey] AS asked
     WITH asked, [x IN accounts WHERE size(asked) > 0 AND x.key <> $accountKey AND any(t IN x.held WHERE t IN asked[0].held)] AS others
+    WITH asked, others, $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH asked, others, shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (k:CustomerAccount {accountKey: key})
+    WITH asked, others, shaped, k
     UNWIND CASE WHEN size(others) = 0 THEN [null] ELSE others END AS other
     RETURN $accountKey AS accountKey,
-           CASE WHEN other IS NOT NULL THEN 'shared' WHEN size(asked) = 0 THEN 'THIS ACCOUNT HAS NO OPEN CASE WITH AN AREA' ELSE 'nobody else' END AS answer,
+           CASE WHEN other IS NOT NULL THEN 'shared'
+                WHEN size(asked) > 0 THEN 'nobody else'
+                WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN k.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                ELSE 'THIS ACCOUNT HAS NO OPEN CASE WITH AN AREA' END AS answer,
            other.key AS otherKey, other.name AS otherAccount,
            size([t IN coalesce(other.held, []) WHERE t IN asked[0].held]) AS shared, [t IN coalesce(other.held, []) WHERE t IN asked[0].held] AS areas
     ORDER BY shared DESC, otherAccount, otherKey

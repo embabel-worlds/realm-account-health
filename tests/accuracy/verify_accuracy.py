@@ -132,9 +132,19 @@ resolved = lambda: by_case([c for c in CASES if c["status"] == "resolved"], lamb
     "resolvedCases": len(g), "lastResolved": max((c["closed"] for c in g if c["closed"]), default=None), "subjects": [c["subject"] for c in g]})
 
 
+DOMAIN_SHAPED = re.compile(r"[^\s./@:,]+(\.[^\s./@:,]+)+")
+NOT_A_KEY = lambda k: f'NOT AN ACCOUNT KEY: nothing can be concluded about "{k}" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+UNKNOWN_KEY = lambda k: f'UNKNOWN ACCOUNT KEY: no account is held under "{k}", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+
+
+def refused(k):
+    """What a view says INSTEAD of an answer about the company: the argument is no domain, or no account is held under it. None for a key an account holds."""
+    return None if k in ACCOUNTS else UNKNOWN_KEY(k) if DOMAIN_SHAPED.fullmatch(k) else NOT_A_KEY(k)
+
+
 def cases_for(accountKey, status=""):
     rows = [c for c in CASES if c["domain"] == accountKey and status in ("", c["status"])]
-    return [{"accountKey": accountKey, "casesFound": len(rows), "answer": "found" if rows else "THE HELPDESK HAS NO SUCH CASE UNDER THIS DOMAIN", "caseId": c and c["id"],
+    return [{"accountKey": accountKey, "casesFound": len(rows), "answer": "found" if rows else refused(accountKey) or "THE HELPDESK HAS NO SUCH CASE UNDER THIS DOMAIN", "caseId": c and c["id"],
              "status": c and c["status"], "subject": c and c["subject"], "priority": c and c["priority"], "openedOn": c and c["opened"], "closedOn": c and c["closed"], "replies": c and c["replies"]}
             for c in rows or [None]]
 
@@ -225,21 +235,21 @@ def find(name, partial=False):
 def receivables_for(accountKey):
     customers = sorted(c["name"] for c in BILL_OF.get(accountKey, []))
     rows = [i for i in UNPAID if bill_key(i) == accountKey]
-    return [{"accountKey": accountKey, "answer": "NOT A BILLING CUSTOMER UNDER THIS DOMAIN" if not customers else "owed" if i else "nothing owed", "invoice": i and i["number"],
+    return [{"accountKey": accountKey, "answer": refused(accountKey) or "NOT A BILLING CUSTOMER UNDER THIS DOMAIN" if not customers else "owed" if i else "nothing owed", "invoice": i and i["number"],
              "paymentStatus": i and i["pay"], "owed": i and i["owed"], "currency": i and i["currency"], "dueOn": i and i["due"], "billedAs": sorted(set(customers))} for i in rows or [None]]
 
 
 def pipeline_for(accountKey):
     companies = sorted({c["name"] for c in CRM_OF.get(accountKey, [])})
     rows = [d for d in DEALS if crm_key(d["company"]) == accountKey]
-    return [{"accountKey": accountKey, "answer": "NO CRM RECORD UNDER THIS DOMAIN" if not companies else "deals" if d else "no deals", "deal": d and d["title"], "status": d and d["status"],
+    return [{"accountKey": accountKey, "answer": refused(accountKey) or "NO CRM RECORD UNDER THIS DOMAIN" if not companies else "deals" if d else "no deals", "deal": d and d["title"], "status": d and d["status"],
              "stage": d and d["stage"], "amount": d and d["amount"], "currency": d and d["currency"], "probability": d and d["probability"], "closeOn": d and d["closeOn"], "crmCompanies": companies} for d in rows or [None]]
 
 
 def recurring_for(accountKey):
     customers = sorted({c["name"] for c in BILL_OF.get(accountKey, [])})
     rows = [s for s in SUBS if bill_key(s) == accountKey]
-    return [{"accountKey": accountKey, "answer": "NOT A BILLING CUSTOMER UNDER THIS DOMAIN" if not customers else "active" if s else "no active subscription", "product": s and s["product"],
+    return [{"accountKey": accountKey, "answer": refused(accountKey) or "NOT A BILLING CUSTOMER UNDER THIS DOMAIN" if not customers else "active" if s else "no active subscription", "product": s and s["product"],
              "amount": s and s["amount"], "currency": s and s["currency"], "interval": s and s["interval"], "renewsOn": s and plus(s["ends"], 1), "billedAs": customers} for s in rows or [None]]
 
 
@@ -297,7 +307,7 @@ def shared_for(accountKey):
         for _, c in AREAS[a]:
             others[key(c["domain"])].add(a)
     return [{"accountKey": accountKey, "answer": "shared", "otherKey": k, "otherAccount": named(k), "shared": len(v), "areas": sorted(v)} for k, v in others.items() if k != accountKey] or [
-        {"accountKey": accountKey, "answer": "nobody else" if mine else "THIS ACCOUNT HAS NO OPEN CASE WITH AN AREA", "otherKey": None, "otherAccount": None, "shared": 0, "areas": []}]
+        {"accountKey": accountKey, "answer": "nobody else" if mine else refused(accountKey) or "THIS ACCOUNT HAS NO OPEN CASE WITH AN AREA", "otherKey": None, "otherAccount": None, "shared": 0, "areas": []}]
 
 
 withheld = lambda: [{"accountKey": k, "customer": named(k), "invoice": i["number"], "owed": i["owed"], "currency": i["currency"], "dueOn": i["due"], "caseSubject": c["subject"], "caseOpenedOn": c["opened"], "caseId": c["id"]}
@@ -329,6 +339,9 @@ KEYS = list(dict.fromkeys(k for k in [first(set(CRM_OF) & set(BILL_OF) & set(OPE
 ONE_NAME = {k: next(iter(named(k))) for k in ACCOUNTS if len(named(k)) == 1 and next(iter(named(k)))}
 COUNT = collections.Counter(ONE_NAME.values())
 FOUND = [n for n in [first(n for n in COUNT if COUNT[n] == 1 and not any(n.lower() in o.lower() for o in COUNT if o != n)), first(n for n in COUNT if COUNT[n] > 1)] if n]
+# What a client has been seen to pass where a domain belongs: a company's display name, a name with spaces and a legal suffix, a word, a URL.
+BAD_KEYS = FOUND[:1] + ["No Such Company Ltd.", "acmecorp", "https://no-such-company.example/"]
+ASKINGS = [{"accountKey": k} for k in KEYS + BAD_KEYS]
 left = lambda rows: len(rows)
 STATUS = lambda *s: sum(c["status"] in s for c in CASES)
 NOT_OPEN = ("pending and resolved cases", STATUS("pending", "resolved"), r"pending and resolved|pending cases|resolved")
@@ -353,7 +366,7 @@ VIEWS = {
     "HealthHighPriorityCaseCountsByAccount": (high_counts, [{}], TWO + [("open cases of lower priority", sum(c["priority"] not in ("urgent", "high") for c in OPEN), r"medium")], lambda r: -r["highPriorityCases"]),
     "HealthOpenCasesByAccount": (open_cases, [{}], TWO, lambda r: -r["openCases"]),
     "HealthResolvedCasesByAccount": (resolved, [{}], [NO_CASE_KEY, ("open and pending cases", STATUS("open", "pending"), r"open and pending")], None),
-    "HealthCasesForAccount": (cases_for, [{"accountKey": k} for k in KEYS] + [{"accountKey": KEYS[0], "status": s} for s in ("open", "pending", "resolved")], [NO_CASE_KEY], None),
+    "HealthCasesForAccount": (cases_for, ASKINGS + [{"accountKey": KEYS[0], "status": s} for s in ("open", "pending", "resolved")], [NO_CASE_KEY], None),
     "HealthReceivablesByAccount": (receivables, [{}], [PAID, DRAFT, NO_BILL_KEY, CUR], lambda r: -r["owed"]),
     "HealthBillingByAccount": (billed, [{}], [DRAFT, NO_BILL_KEY], lambda r: -r["invoices"]),
     "HealthRecurringByAccount": (recurring, [{}], [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
@@ -367,12 +380,12 @@ VIEWS = {
     "HealthRevenueBehindCases": (revenue, [{}], TWO + [INACTIVE, NO_BILL_KEY, CUR, IVS], lambda r: -r["perPeriod"]),
     "HealthBilledButUnknownToCrm": (unknown, [{}], [NO_BILL_KEY, GONE, NO_CRM_KEY], None),
     "HealthFindAccount": (find, [{"name": n} for n in FOUND + [KEYS[0], "No such company at all"] + [n[:-1] for n in FOUND[:1]]] + [{"name": n[:-1], "partial": True} for n in FOUND[:1]], [("accounts of one name", sum(c > 1 for c in COUNT.values()), r"share a name")], None),
-    "HealthReceivablesForAccount": (receivables_for, [{"accountKey": k} for k in KEYS], [PAID, DRAFT, NO_BILL_KEY, CUR], lambda r: r["dueOn"] or "9999"),
-    "HealthPipelineForAccount": (pipeline_for, [{"accountKey": k} for k in KEYS], [LEADS, GONE, NO_CRM_KEY], None),
-    "HealthRecurringForAccount": (recurring_for, [{"accountKey": k} for k in KEYS], [INACTIVE, NO_BILL_KEY, CUR, IVS], None),
+    "HealthReceivablesForAccount": (receivables_for, ASKINGS, [PAID, DRAFT, NO_BILL_KEY, CUR], lambda r: r["dueOn"] or "9999"),
+    "HealthPipelineForAccount": (pipeline_for, ASKINGS, [LEADS, GONE, NO_CRM_KEY], None),
+    "HealthRecurringForAccount": (recurring_for, ASKINGS, [INACTIVE, NO_BILL_KEY, CUR, IVS], None),
     "HealthAtRiskAccounts": (at_risk, [{}, {"account": first(RISK)}], [NO_CASE_KEY, LEADS, ("accounts not at risk", len(ACCOUNTS) - len(RISK), r"none of seven")], lambda r: -r["reasons"]),
     "HealthSharedIssues": (shared, [{}], TWO, lambda r: -r["accounts"]),
-    "HealthSharedIssuesForAccount": (shared_for, [{"accountKey": k} for k in KEYS], TWO, lambda r: -r["shared"]),
+    "HealthSharedIssuesForAccount": (shared_for, ASKINGS, TWO, lambda r: -r["shared"]),
     "HealthPossiblyWithheld": (withheld, [{}], [NOT_OPEN, PAID, DRAFT, NO_CASE_KEY, ("unpaid invoices with no due date", sum(not i["due"] for i in UNPAID), r"no due date")], lambda r: -r["owed"]),
     "HealthCaseTriage": (triage, [{}], TWO + [("open cases past the limit", max(0, len(OPEN) - 150), r"150"), ("open cases the customer wrote nothing on", sum(not c.get("said") for c in OPEN) if os.environ.get("THREADS") else "-", r"written nothing")], None),
     "HealthCrmAwareness": (awareness, [{}], TWO + [NO_CRM_KEY, GONE, LOGGED, AWAY("people", r"archived people"), ("accounts past the limit", max(0, len(OPEN_OF) - 150), r"150")], None),
@@ -464,6 +477,8 @@ def said_wrong(view, leaves):
     for p, declared in spec.get("params", {}).items():
         if declared.get("default") not in (None, "", 0, False) and not re.search(r"\b" + p + r"\b", said):
             yield f"{p} is {json.dumps(declared['default'])} unless asked, and the description does not name it"
+    if "accountKey" in spec.get("params", {}) and "HealthFindAccount" not in said:
+        yield "takes an accountKey and does not send a company's name to HealthFindAccount"
     for label, n, pattern in leaves:
         if not re.search(pattern, said, re.I):
             yield f"not told to the reader: {label} ({n} in this book)"

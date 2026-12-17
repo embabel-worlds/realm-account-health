@@ -253,8 +253,9 @@
     One account's support cases, asked of the helpdesk for it alone. Leaves out cases kept under any
     other domain: a subdomain, or none at all (HealthUnmatchedRecords). Every status by default;
     `status` narrows it. Open first, newest first; casesFound counts them. No case is one row saying
-    so, with casesFound 0. E.g. "what has <customer> raised with support?", "how many open cases
-    does <customer> have?" (status open), "what have we fixed for <customer>?" (status resolved).
+    so, with casesFound 0; so is an argument that is no account key (a company name: find the
+    account with HealthFindAccount first) or one no account holds. E.g. "what has <customer>
+    raised with support?", "how many open cases does <customer> have?" (status open), "what have we fixed for <customer>?" (status resolved).
   synonyms: [client, ticket]
   outputLabel: AccountCaseRow
   params:
@@ -267,16 +268,24 @@
       default: ""
       choices: ["", "open", "pending", "resolved"]
       description: "Only this status: open, pending (waiting on the customer) or resolved. Empty = every status."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
     OPTIONAL MATCH (c:SupportCase)
-    WHERE c.accountKey = $accountKey
-    WITH c WHERE c IS NULL OR $status = '' OR c.status = $status
-    WITH collect(CASE WHEN c IS NOT NULL THEN {id: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
+    WHERE c.accountKey = key AND ($status = '' OR c.status = $status)
+    WITH shaped, a, collect(CASE WHEN c IS NOT NULL THEN {id: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
                  requester: c.requesterName, email: c.requesterEmail, opened: c.openedOn, closed: c.closedOn,
                  replies: c.replyCount, url: c.sourceUrl} END) AS cases
     UNWIND CASE WHEN size(cases) = 0 THEN [null] ELSE cases END AS c
     RETURN $accountKey AS accountKey, size(cases) AS casesFound,
-           CASE WHEN size(cases) = 0 THEN 'THE HELPDESK HAS NO SUCH CASE UNDER THIS DOMAIN' ELSE 'found' END AS answer,
+           CASE WHEN size(cases) > 0 THEN 'found'
+                WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                ELSE 'THE HELPDESK HAS NO SUCH CASE UNDER THIS DOMAIN' END AS answer,
            c.id AS caseId, c.status AS status, c.subject AS subject,
            c.priority AS priority, c.kind AS kind, c.requester AS requester,
            c.email AS requesterEmail, c.opened AS openedOn, c.closed AS closedOn,
@@ -673,7 +682,7 @@
     invoices, and any customer billing keeps under another domain or none. Soonest due first, one
     with no due date last: number, paymentStatus (failed, or pending: not yet due ones too), owed
     (amount less what was paid), issuedOn, dueOn and a link. Total per currency, never across.
-    Nothing owed and not a billing customer are different answers: one row, and `answer` says which.
+    Nothing owed, not a billing customer and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first.
     E.g. "what does <customer> owe us?"
   synonyms: [client, customer]
   outputLabel: AccountReceivableRow
@@ -682,15 +691,22 @@
       type: string
       required: true
       description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    OPTIONAL MATCH (a:CustomerAccount {accountKey: $accountKey})
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
     OPTIONAL MATCH (a)-[:BILLED_AS]->(bc:BillingCustomer)
     OPTIONAL MATCH (bc)-[:HAS_INVOICE]->(i:BillingInvoice)
     WHERE i.invoiceStatus = 'finalized' AND i.paymentStatus <> 'succeeded'
-    WITH a, collect(DISTINCT bc.name) AS customers, collect(i {.number, .paymentStatus, .amount, .amountPaid, .currency, .issuedOn, .dueOn, .sourceUrl}) AS unpaid
+    WITH shaped, a, collect(DISTINCT bc.name) AS customers, collect(i {.number, .paymentStatus, .amount, .amountPaid, .currency, .issuedOn, .dueOn, .sourceUrl}) AS unpaid
     UNWIND CASE WHEN size(unpaid) = 0 THEN [null] ELSE unpaid END AS i
     RETURN $accountKey AS accountKey, a.name AS account,
-           CASE WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN i IS NULL THEN 'nothing owed' ELSE 'owed' END AS answer,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN i IS NULL THEN 'nothing owed' ELSE 'owed' END AS answer,
            i.number AS invoice,
            i.paymentStatus AS paymentStatus, i.amount - i.amountPaid AS owed, i.currency AS currency,
            i.issuedOn AS issuedOn, i.dueOn AS dueOn, i.sourceUrl AS invoiceUrl, customers AS billedAs
@@ -702,8 +718,7 @@
     companies the CRM has archived or keeps under another domain or none. Every status: open first,
     then won, lost and archived (put away without being lost). title, status, stage, amount (not
     weighted, in `currency`), probability (0 to 1) and closeOn (expected close while open, the
-    decision date once won or lost). No deal and no CRM record are different answers: one row, and
-    `answer` says which. E.g. "what are we trying to sell <customer>?", "what have we won from
+    decision date once won or lost). No deal, no CRM record and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first. E.g. "what are we trying to sell <customer>?", "what have we won from
     <customer>?"
   synonyms: [client, customer, opportunity]
   outputLabel: AccountDealRow
@@ -712,16 +727,23 @@
       type: string
       required: true
       description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    OPTIONAL MATCH (a:CustomerAccount {accountKey: $accountKey})
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
     OPTIONAL MATCH (a)-[:TRACKED_AS]->(k:CrmAccount)
     WHERE k.archived = false
     OPTIONAL MATCH (k)-[:HAS_OPPORTUNITY]->(o:Opportunity)
     WHERE coalesce(o.type, 'opportunity') = 'opportunity'
-    WITH a, collect(DISTINCT k.name) AS companies, collect(o {.title, .status, .stage, .amount, .currency, .probability, .closeOn, .sourceUrl}) AS deals
+    WITH shaped, a, collect(DISTINCT k.name) AS companies, collect(o {.title, .status, .stage, .amount, .currency, .probability, .closeOn, .sourceUrl}) AS deals
     UNWIND CASE WHEN size(deals) = 0 THEN [null] ELSE deals END AS o
     RETURN $accountKey AS accountKey, a.name AS account,
-           CASE WHEN size(companies) = 0 THEN 'NO CRM RECORD UNDER THIS DOMAIN' WHEN o IS NULL THEN 'no deals' ELSE 'deals' END AS answer,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(companies) = 0 THEN 'NO CRM RECORD UNDER THIS DOMAIN' WHEN o IS NULL THEN 'no deals' ELSE 'deals' END AS answer,
            o.title AS deal, o.status AS status,
            o.stage AS stage, o.amount AS amount, o.currency AS currency, o.probability AS probability,
            o.closeOn AS closeOn, o.sourceUrl AS dealUrl, companies AS crmCompanies
@@ -733,8 +755,7 @@
     and not yet started ones, and any customer billing keeps under another domain or none. product,
     amount per interval (in `currency`), interval, startedOn, periodEndsOn (the last day of the
     current paid period) and renewsOn (the day the next one starts). Add only within one currency
-    and interval. No active subscription and not a billing customer are different answers: one row,
-    and `answer` says which. E.g. "what does <customer> pay us, and when does it renew?"
+    and interval. No active subscription, not a billing customer and no such account key are different answers: one row, and `answer` says which. An argument that is not a domain (a company name) is refused in `answer`: find the account with HealthFindAccount first. E.g. "what does <customer> pay us, and when does it renew?"
   synonyms: [client, customer]
   outputLabel: AccountSubscriptionRow
   params:
@@ -742,17 +763,24 @@
       type: string
       required: true
       description: "Required. The account's domain, exactly as accountKey holds it: lower case, no scheme or www ('acme.com'). A near domain or a subdomain is a different account."
+  # AN ARGUMENT THAT IS NO KEY IS NEVER LOOKED UP. Not shaped like a domain (a company's name), it is looked up as
+  # invalid.invalid, a name no account can hold, so the sources are never asked about the words a client passed, the
+  # engine does not refuse the pin, and every door answers with the row that says what the argument was.
   cypher: |
-    OPTIONAL MATCH (a:CustomerAccount {accountKey: $accountKey})
+    WITH $accountKey =~ '[^\\s./@:,]+(\\.[^\\s./@:,]+)+' AS shaped
+    WITH shaped, CASE WHEN shaped THEN $accountKey ELSE 'invalid.invalid' END AS key
+    OPTIONAL MATCH (a:CustomerAccount {accountKey: key})
     OPTIONAL MATCH (a)-[:BILLED_AS]->(bc:BillingCustomer)
     OPTIONAL MATCH (bc)-[:HAS_SUBSCRIPTION]->(s:BillingSubscription)
     WHERE s.status = 'active'
     OPTIONAL MATCH (s)-[:ON_PLAN]->(p:BillingPlan)
-    WITH a, collect(DISTINCT bc.name) AS customers, collect(CASE WHEN s IS NOT NULL THEN {product: s.product, amount: s.amount, currency: s.currency,
+    WITH shaped, a, collect(DISTINCT bc.name) AS customers, collect(CASE WHEN s IS NOT NULL THEN {product: s.product, amount: s.amount, currency: s.currency,
          interval: coalesce(s.interval, p.interval), startedOn: s.startedOn, periodEndsOn: s.periodEndsOn} END) AS active
     UNWIND CASE WHEN size(active) = 0 THEN [null] ELSE active END AS s
     RETURN $accountKey AS accountKey, a.name AS account,
-           CASE WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN s IS NULL THEN 'no active subscription' ELSE 'active' END AS answer,
+           CASE WHEN NOT shaped THEN 'NOT AN ACCOUNT KEY: nothing can be concluded about "' + $accountKey + '" from it. Find the account first with HealthFindAccount, by the company full name, then ask again with the accountKey it returns'
+                WHEN a.name IS NULL THEN 'UNKNOWN ACCOUNT KEY: no account is held under "' + $accountKey + '", so nothing can be concluded about a company from this. Check its domain with HealthFindAccount, by the company full name'
+                WHEN size(customers) = 0 THEN 'NOT A BILLING CUSTOMER UNDER THIS DOMAIN' WHEN s IS NULL THEN 'no active subscription' ELSE 'active' END AS answer,
            s.product AS product, s.amount AS amount,
            s.currency AS currency, s.interval AS interval, s.startedOn AS startedOn,
            s.periodEndsOn AS periodEndsOn, toString(date(substring(s.periodEndsOn, 0, 10)) + duration({days: 1})) AS renewsOn, customers AS billedAs
